@@ -1,0 +1,90 @@
+{
+  "default": {
+    "name_en": "Political Party Platform",
+    "name_ta": "கட்சி மேலாண்மை தளம்",
+    "primary_color": "#800020",
+    "secondary_color": "#FFD700",
+    "gradient_start": "#800020",
+    "gradient_end": "#B71C1C",
+    "accent_color": "#D4AF37",
+    "badge_bg": "#FFF9E6",
+    "badge_text": "#800020"
+  },
+  "TVK": {
+    "name_en": "Tamilaga Vettri Kazhagam",
+    "name_ta": "தமிழக வெற்றிக் கழகம்",
+    "primary_color": "#800020",
+    "secondary_color": "#FFD700",
+    "gradient_start": "#800020",
+    "gradient_end": "#A00028",
+    "accent_color": "#FFD700",
+    "badge_bg": "#FFF8E1",
+    "badge_text": "#800020"
+  },
+  "DMK": {
+    "name_en": "Dravida Munnetra Kazhagam",
+    "name_ta": "திராவிட முன்னேற்றக் கழகம்",
+    "primary_color": "#000000",
+    "secondary_color": "#E50914",
+    "gradient_start": "#1A1A1A",
+    "gradient_end": "#D32F2F",
+    "accent_color": "#E50914",
+    "badge_bg": "#FFEBEE",
+    "badge_text": "#C62828"
+  },
+  "AIADMK": {
+    "name_en": "All India Anna Dravida Munnetra Kazhagam",
+    "name_ta": "அனைத்திந்திய அண்ணா திராவிட முன்னேற்றக் கழகம்",
+    "primary_color": "#1B5E20",
+    "secondary_color": "#D32F2F",
+    "gradient_start": "#1B5E20",
+    "gradient_end": "#2E7D32",
+    "accent_color": "#D32F2F",
+    "badge_bg": "#E8F5E9",
+    "badge_text": "#1B5E20"
+  },
+  "BJP": {
+    "name_en": "Bharatiya Janata Party",
+    "name_ta": "பாரதிய ஜனதா கட்சி",
+    "primary_color": "#FF9933",
+    "secondary_color": "#138808",
+    "gradient_start": "#FF9933",
+    "gradient_end": "#E67E22",
+    "accent_color": "#138808",
+    "badge_bg": "#FFF3E0",
+    "badge_text": "#E65100"
+  },
+  "INC": {
+    "name_en": "Indian National Congress",
+    "name_ta": "இந்திய தேசிய காங்கிரஸ்",
+    "primary_color": "#0055A5",
+    "secondary_color": "#388E3C",
+    "gradient_start": "#0055A5",
+    "gradient_end": "#1976D2",
+    "accent_color": "#388E3C",
+    "badge_bg": "#E3F2FD",
+    "badge_text": "#0D47A1"
+  },
+  "NTK": {
+    "name_en": "Naam Tamilar Katchi",
+    "name_ta": "நாம் தமிழர் கட்சி",
+    "primary_color": "#B71C1C",
+    "secondary_color": "#FBC02D",
+    "gradient_start": "#B71C1C",
+    "gradient_end": "#D32F2F",
+    "accent_color": "#FBC02D",
+    "badge_bg": "#FFEBEE",
+    "badge_text": "#B71C1C"
+  },
+  "PMK": {
+    "name_en": "Pattali Makkal Katchi",
+    "name_ta": "பாட்டாளி மக்கள் கட்சி",
+    "primary_color": "#F57F17",
+    "secondary_color": "#1565C0",
+    "gradient_start": "#F57F17",
+    "gradient_end": "#FBC02D",
+    "accent_color": "#1565C0",
+    "badge_bg": "#FFFDE7",
+    "badge_text": "#F57F17"
+  }
+}

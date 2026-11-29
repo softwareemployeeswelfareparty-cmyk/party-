@@ -1,0 +1,378 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../../core/localization/app_localizations.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/gamification_provider.dart';
+import '../../providers/task_provider.dart';
+import '../../providers/theme_provider.dart';
+import '../../widgets/disclaimer_banner.dart';
+import '../../widgets/particle_celebration.dart';
+import '../../widgets/party_glass_card.dart';
+import '../common/announcements_screen.dart';
+import '../common/events_screen.dart';
+import '../common/settings_screen.dart';
+import 'member_profile_screen.dart';
+import 'task_submit_screen.dart';
+
+class MemberHomeScreen extends StatefulWidget {
+  const MemberHomeScreen({super.key});
+
+  @override
+  State<MemberHomeScreen> createState() => _MemberHomeScreenState();
+}
+
+class _MemberHomeScreenState extends State<MemberHomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadData();
+    });
+  }
+
+  void _loadData() {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final taskProv = Provider.of<TaskProvider>(context, listen: false);
+    final gameProv = Provider.of<GamificationProvider>(context, listen: false);
+
+    if (auth.userProfile != null) {
+      taskProv.fetchTasks(teamId: '', isLeader: false);
+      gameProv.loadGamificationData();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context);
+    final auth = Provider.of<AuthProvider>(context);
+    final taskProv = Provider.of<TaskProvider>(context);
+    final gameProv = Provider.of<GamificationProvider>(context);
+    final themeProvider = Provider.of<ThemeProvider>(context);
+    final partyTheme = themeProvider.currentPartyTheme;
+
+    final pendingTasks = taskProv.tasks;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          children: [
+            Text(partyTheme.nameTa, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            Text(loc.text('member_home'), style: const TextStyle(fontSize: 12, color: Colors.white70)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.campaign_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AnnouncementsScreen()),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.event_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const EventsScreen()),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.person_outline),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const MemberProfileScreen()),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            const DisclaimerBanner(),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () async => _loadData(),
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(vertical: 16.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Pending Tasks Prominent Banner (Requirement 10)
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 16.0),
+                        padding: const EdgeInsets.all(16.0),
+                        decoration: BoxDecoration(
+                          gradient: partyTheme.headerGradient,
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: [
+                            BoxShadow(
+                              color: partyTheme.primaryColor.withOpacity(0.25),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.2),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(Icons.pending_actions_rounded, color: Colors.white, size: 32),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${pendingTasks.length}${loc.text('pending_tasks_banner')}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'இன்றைய சமூக ஊடக பணிகளை விரைந்து முடிக்கவும்.',
+                                    style: TextStyle(color: Colors.white.withOpacity(0.9), fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+
+                      // Achievements Summary: Points & Badges
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Colors.grey.shade200),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.stars_rounded, color: Colors.amber, size: 30),
+                                    const SizedBox(width: 10),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${gameProv.totalPoints}',
+                                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                                        ),
+                                        Text(
+                                          loc.text('points_earned'),
+                                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Colors.grey.shade200),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.workspace_premium_rounded, color: Colors.orange, size: 30),
+                                    const SizedBox(width: 10),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${gameProv.earnedBadges.length}',
+                                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                                        ),
+                                        Text(
+                                          loc.text('badges_title'),
+                                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+
+                      // Pending Tasks List Section
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                        child: Text(
+                          'செயல்படுத்த வேண்டிய பணிகள்',
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      if (pendingTasks.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(32.0),
+                          child: Center(
+                            child: Column(
+                              children: [
+                                const Icon(Icons.celebration_rounded, size: 52, color: Colors.amber),
+                                const SizedBox(height: 10),
+                                const Text(
+                                  'வாழ்த்துகள்! அனைத்து பணிகளும் முடிக்கப்பட்டுவிட்டன.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: pendingTasks.length,
+                          itemBuilder: (context, index) {
+                            final task = pendingTasks[index];
+
+                            return PartyGlassCard(
+                              onTap: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => TaskSubmitScreen(task: task),
+                                  ),
+                                );
+                              },
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: partyTheme.primaryColor.withOpacity(0.1),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          'பணி #${task.taskNumber}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            color: partyTheme.primaryColor,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        'காலக்கெடு: ${task.deadline.day}/${task.deadline.month} ${task.deadline.hour}:${task.deadline.minute.toString().padLeft(2, '0')}',
+                                        style: const TextStyle(fontSize: 12, color: Colors.red, fontWeight: FontWeight.bold),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    task.title,
+                                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                  ),
+                                  if (task.notes != null) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      task.notes!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 14),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Wrap(
+                                        spacing: 6,
+                                        children: task.platforms.map((p) => _buildPlatformIcon(p)).toList(),
+                                      ),
+                                      ElevatedButton(
+                                        onPressed: () {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) => TaskSubmitScreen(task: task),
+                                            ),
+                                          );
+                                        },
+                                        style: ElevatedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                        ),
+                                        child: Text(loc.text('submit_task'), style: const TextStyle(fontSize: 13)),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlatformIcon(String platform) {
+    IconData icon;
+    Color color;
+
+    switch (platform.toLowerCase()) {
+      case 'instagram':
+        icon = Icons.camera_alt;
+        color = Colors.purple;
+        break;
+      case 'facebook':
+        icon = Icons.facebook;
+        color = Colors.blue.shade800;
+        break;
+      case 'youtube':
+        icon = Icons.play_circle_fill;
+        color = Colors.red;
+        break;
+      case 'x':
+        icon = Icons.alternate_email;
+        color = Colors.black87;
+        break;
+      default:
+        icon = Icons.chat;
+        color = Colors.green;
+    }
+
+    return CircleAvatar(
+      radius: 13,
+      backgroundColor: color.withOpacity(0.12),
+      child: Icon(icon, size: 14, color: color),
+    );
+  }
+}

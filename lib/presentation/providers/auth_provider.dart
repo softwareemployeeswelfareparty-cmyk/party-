@@ -1,0 +1,263 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/models/user_profile_model.dart';
+import '../../core/services/supabase_service.dart';
+
+enum HandleStatus { idle, checking, available, taken, invalid }
+
+class AuthProvider extends ChangeNotifier {
+  final SupabaseService _supabase = SupabaseService.instance;
+
+  UserProfile? _userProfile;
+  bool _isLoading = false;
+  String? _errorMessage;
+
+  // Selected sign-up context
+  String? _selectedPartyCode;
+  String? _selectedPartyId;
+  String _selectedRole = 'member'; // 'leader' or 'member'
+
+  // OTP State
+  String? _pendingEmail;
+  bool _isSignUpFlow = true;
+  int _resendCooldownSeconds = 0;
+  Timer? _cooldownTimer;
+
+  // Handle Live Checking
+  HandleStatus _handleStatus = HandleStatus.idle;
+  Timer? _handleDebounceTimer;
+
+  UserProfile? get userProfile => _userProfile;
+  bool get isLoading => _isLoading;
+  String? get errorMessage => _errorMessage;
+  String? get selectedPartyCode => _selectedPartyCode;
+  String? get selectedPartyId => _selectedPartyId;
+  String get selectedRole => _selectedRole;
+  String? get pendingEmail => _pendingEmail;
+  bool get isSignUpFlow => _isSignUpFlow;
+  int get resendCooldownSeconds => _resendCooldownSeconds;
+  bool get canResendOtp => _resendCooldownSeconds == 0;
+  HandleStatus get handleStatus => _handleStatus;
+  bool get isAuthenticated => _supabase.isAuthenticated;
+
+  void setSelectedParty(String code, String id) {
+    _selectedPartyCode = code;
+    _selectedPartyId = id;
+    notifyListeners();
+  }
+
+  void setSelectedRole(String role) {
+    _selectedRole = role;
+    notifyListeners();
+  }
+
+  /// Live handle checking as the user types (with 400ms debounce)
+  void checkHandleLive(String handle) {
+    _handleDebounceTimer?.cancel();
+    final trimmed = handle.trim().replaceAll('@', '');
+
+    if (trimmed.isEmpty || trimmed.length < 3) {
+      _handleStatus = HandleStatus.invalid;
+      notifyListeners();
+      return;
+    }
+
+    // Must be alphanumeric + underscores only
+    final validChars = RegExp(r'^[a-zA-Z0-9_]+$');
+    if (!validChars.hasMatch(trimmed)) {
+      _handleStatus = HandleStatus.invalid;
+      notifyListeners();
+      return;
+    }
+
+    _handleStatus = HandleStatus.checking;
+    notifyListeners();
+
+    _handleDebounceTimer = Timer(const Duration(milliseconds: 400), () async {
+      try {
+        final isAvailable = await _supabase.isHandleAvailable(trimmed, excludeUserId: _userProfile?.id);
+        _handleStatus = isAvailable ? HandleStatus.available : HandleStatus.taken;
+      } catch (_) {
+        _handleStatus = HandleStatus.idle;
+      }
+      notifyListeners();
+    });
+  }
+
+  /// Send Email OTP (Sign-up or Sign-in)
+  Future<bool> sendOtp({required String email, required bool isSignUp}) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      _pendingEmail = email.trim().toLowerCase();
+      _isSignUpFlow = isSignUp;
+
+      await _supabase.sendEmailOtp(
+        email: _pendingEmail!,
+        isSignUp: isSignUp,
+        partyCode: _selectedPartyCode,
+        role: _selectedRole,
+      );
+
+      _startResendCooldown();
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _isLoading = false;
+      // Do not reveal whether an email exists
+      _errorMessage = 'சரிபார்ப்புக் குறியீடு அனுப்புவதில் பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void _startResendCooldown() {
+    _resendCooldownSeconds = 60;
+    _cooldownTimer?.cancel();
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_resendCooldownSeconds > 0) {
+        _resendCooldownSeconds--;
+        notifyListeners();
+      } else {
+        timer.cancel();
+      }
+    });
+  }
+
+  /// Verify 6-digit OTP code
+  Future<bool> verifyOtp(String otpCode) async {
+    if (_pendingEmail == null) return false;
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final res = await _supabase.verifyEmailOtp(
+        email: _pendingEmail!,
+        token: otpCode.trim(),
+        type: _isSignUpFlow ? OtpType.signup : OtpType.email,
+      );
+
+      if (res.user != null) {
+        // Fetch or load profile
+        await loadCurrentUserProfile();
+        
+        // If sign-in flow: verify party matches
+        if (!_isSignUpFlow && _userProfile != null) {
+          if (_selectedPartyId != null && _userProfile!.partyId != _selectedPartyId) {
+            await _supabase.signOut();
+            _errorMessage = 'இந்தக் கணக்கு வேறு ஒரு கட்சிக்கு பதிவு செய்யப்பட்டுள்ளது. கட்சியை மாற்ற இயலாது.';
+            _isLoading = false;
+            notifyListeners();
+            return false;
+          }
+        }
+
+        _isLoading = false;
+        notifyListeners();
+        return true;
+      }
+
+      _errorMessage = 'தவறான OTP குறியீடு அல்லது காலாவதியானது.';
+      _isLoading = false;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = 'OTP சரிபார்ப்பில் பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Complete Sign-up Profile Creation
+  Future<bool> completeProfile({
+    required String handle,
+    required String fullName,
+    String? photoUrl,
+    required String district,
+    required String constituency,
+    required String ward,
+    required String partyPosition,
+    String? phone,
+    String? address,
+    Map<String, dynamic> socialLinks = const {},
+    required bool consentLeaderView,
+    required bool showPublicProfile,
+  }) async {
+    final user = _supabase.currentUser;
+    if (user == null || _selectedPartyId == null) return false;
+
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final profile = UserProfile(
+        id: user.id,
+        partyId: _selectedPartyId!,
+        role: _selectedRole,
+        handle: handle.trim().replaceAll('@', ''),
+        fullName: fullName.trim(),
+        photoUrl: photoUrl,
+        district: district.trim(),
+        constituency: constituency.trim(),
+        ward: ward.trim(),
+        partyPosition: partyPosition.trim(),
+        phone: phone?.trim(),
+        address: address?.trim(),
+        socialLinks: socialLinks,
+        consentLeaderView: consentLeaderView,
+        showPublicProfile: showPublicProfile,
+        isVerified: false, // Starts as Self-declared until verified
+        createdAt: DateTime.now(),
+      );
+
+      await _supabase.client.from('profiles').upsert(profile.toJson());
+      _userProfile = profile;
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = 'சுயவிவரம் உருவாக்குவதில் பிழை ஏற்பட்டது: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Load current user profile from Supabase
+  Future<void> loadCurrentUserProfile() async {
+    final user = _supabase.currentUser;
+    if (user == null) {
+      _userProfile = null;
+      notifyListeners();
+      return;
+    }
+
+    try {
+      _userProfile = await _supabase.getUserProfile(user.id);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Sign out
+  Future<void> signOut() async {
+    await _supabase.signOut();
+    _userProfile = null;
+    _selectedPartyCode = null;
+    _selectedPartyId = null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _cooldownTimer?.cancel();
+    _handleDebounceTimer?.cancel();
+    super.dispose();
+  }
+}

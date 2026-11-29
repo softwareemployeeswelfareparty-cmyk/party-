@@ -1,0 +1,100 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="ta, en">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>உள்நுழைவு கடவுச்சொல் / Sign-In Security Code</title>
+  <style type="text/css">
+    body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }
+    body { margin: 0; padding: 0; width: 100% !important; background-color: #F4F6F9; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+    @media only screen and (max-width: 600px) {
+      .container-table { width: 100% !important; border-radius: 0 !important; }
+      .otp-box { font-size: 32px !important; letter-spacing: 6px !important; }
+      .inner-padding { padding: 24px 18px !important; }
+    }
+  </style>
+</head>
+<body style="margin: 0; padding: 20px 0; background-color: #F4F6F9;">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+    <tr>
+      <td align="center">
+        <!-- Card Container -->
+        <table role="presentation" class="container-table" border="0" cellpadding="0" cellspacing="0" width="540" style="background-color: #FFFFFF; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border: 1px solid #E2E8F0;">
+          
+          <!-- Header -->
+          <tr>
+            <td style="background: linear-gradient(135deg, {{GRADIENT_START}} 0%, {{GRADIENT_END}} 100%); background-color: {{PRIMARY_COLOR}}; padding: 28px 24px; text-align: center;">
+              <h1 style="margin: 0; color: #FFFFFF; font-size: 22px; font-weight: 700;">
+                {{PARTY_NAME_TA}}
+              </h1>
+              <p style="margin: 4px 0 0 0; color: rgba(255,255,255,0.9); font-size: 14px;">
+                {{PARTY_NAME_EN}}
+              </p>
+            </td>
+          </tr>
+
+          <!-- Security Alert Header -->
+          <tr>
+            <td style="background-color: #FFFBEB; border-bottom: 1px solid #FDE68A; padding: 10px 24px; text-align: center;">
+              <span style="color: #92400E; font-size: 13px; font-weight: 600;">
+                பாதுகாப்பான உள்நுழைவு &bull; Secure Sign-In Verification
+              </span>
+            </td>
+          </tr>
+
+          <!-- Content -->
+          <tr>
+            <td class="inner-padding" style="padding: 32px 30px; color: #2D3748; line-height: 1.5;">
+              <p style="margin: 0 0 14px 0; font-size: 15px; color: #1A202C; font-weight: 600;">
+                தங்களின் கணக்கில் உள்நுழைய கீழ்வரும் சரிபார்ப்புக் குறியீட்டைப் பயன்படுத்தவும்:
+              </p>
+              <p style="margin: 0 0 20px 0; font-size: 13px; color: #718096;">
+                Use the one-time authentication code below to log in to your account:
+              </p>
+
+              <!-- OTP Box -->
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 16px 0;">
+                <tr>
+                  <td align="center">
+                    <div style="background-color: #F8FAFC; border: 2px solid {{PRIMARY_COLOR}}; border-radius: 10px; padding: 16px 24px; display: inline-block;">
+                      <div class="otp-box" style="font-family: 'Courier New', Courier, monospace; font-size: 38px; font-weight: 800; letter-spacing: 8px; color: {{PRIMARY_COLOR}};">
+                        {{OTP_CODE}}
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Notice -->
+              <div style="margin-top: 20px; padding: 12px 16px; background-color: #F7FAFC; border-radius: 6px; border-left: 4px solid {{PRIMARY_COLOR}};">
+                <p style="margin: 0 0 4px 0; font-size: 13px; color: #4A5568;">
+                  &bull; <strong>காலாவதி / Expiry:</strong> 10 நிமிடங்கள் (10 minutes)
+                </p>
+                <p style="margin: 0; font-size: 12px; color: #718096;">
+                  இந்தக் குறியீட்டை வேறு யாருடனும் பகிர வேண்டாம். Do not share this OTP with anyone.
+                </p>
+              </div>
+
+              <!-- Ignore Alert -->
+              <p style="margin: 24px 0 0 0; font-size: 12px; color: #A0AEC0; text-align: center; line-height: 1.5;">
+                இந்த உள்நுழைவு கோரிக்கையை நீங்கள் செய்யவில்லை என்றால், உங்கள் கணக்கு பாதுகாப்பாக உள்ளது. இந்த மின்னஞ்சலைப் புறக்கணிக்கலாம்.<br />
+                <em>If you didn't request this sign-in code, ignore this email.</em>
+              </p>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background-color: #F8FAFC; padding: 16px 24px; border-top: 1px solid #E2E8F0; text-align: center; color: #A0AEC0; font-size: 11px;">
+              சுயாதீன களப்பணி தளம் &bull; Independent Field Task Management Platform
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

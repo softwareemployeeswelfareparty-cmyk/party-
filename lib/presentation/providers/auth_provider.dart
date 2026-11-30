@@ -108,8 +108,20 @@ class AuthProvider extends ChangeNotifier {
       return true;
     } catch (e) {
       _isLoading = false;
-      // Do not reveal whether an email exists
-      _errorMessage = 'சரிபார்ப்புக் குறியீடு அனுப்புவதில் பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்.';
+      final errStr = e.toString().toLowerCase();
+      debugPrint('Auth sendOtp error: $e');
+
+      if (errStr.contains('signups not allowed') || 
+          errStr.contains('user not found') || 
+          errStr.contains('signup')) {
+        _errorMessage = 'இந்த மின்னஞ்சல் இன்னும் பதிவு செய்யப்படவில்லை. தயவுசெய்து கீழே உள்ள "புதிய பதிவு" (Sign Up) என்பதைத் தேர்வு செய்யவும்.';
+      } else if (errStr.contains('rate limit') || errStr.contains('too many requests')) {
+        _errorMessage = 'அதிக முறை கோரிக்கை விடுக்கப்பட்டது. தயவுசெய்து சிறிது நேரம் (60 வினாடிகள்) கழித்து முயற்சிக்கவும்.';
+      } else if (e is AuthException) {
+        _errorMessage = 'மின்னஞ்சல் பிழை: ${e.message}';
+      } else {
+        _errorMessage = 'சரிபார்ப்புக் குறியீடு அனுப்புவதில் பிழை: $e';
+      }
       notifyListeners();
       return false;
     }

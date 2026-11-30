@@ -109,17 +109,40 @@ class _SignInScreenState extends State<SignInScreen> {
                           margin: const EdgeInsets.only(bottom: 20),
                           decoration: BoxDecoration(
                             color: Colors.red.shade50,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                             border: Border.all(color: Colors.red.shade200),
                           ),
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(Icons.error_outline, color: Colors.red.shade700, size: 20),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  authProvider.errorMessage!,
-                                  style: TextStyle(color: Colors.red.shade800, fontSize: 13),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(Icons.error_outline, color: Colors.red.shade700, size: 20),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      authProvider.errorMessage!,
+                                      style: TextStyle(color: Colors.red.shade800, fontSize: 13, height: 1.3),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.red.shade900,
+                                    side: BorderSide(color: Colors.red.shade400),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(builder: (_) => const SignUpScreen()),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.person_add_rounded, size: 18),
+                                  label: const Text('புதிய உறுப்பினர் பதிவு (Sign Up)'),
                                 ),
                               ),
                             ],

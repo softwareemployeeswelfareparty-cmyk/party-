@@ -16,6 +16,32 @@ import 'presentation/widgets/error_boundary.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Prevent red screen in release/debug by replacing default ErrorWidget
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    return Material(
+      color: Colors.white,
+      child: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: const [
+                Icon(Icons.refresh_rounded, size: 48, color: Color(0xFF800020)),
+                SizedBox(height: 12),
+                Text(
+                  'செயலி மீட்டமைக்கப்படுகிறது...\n(App is recovering...)',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.black87),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  };
+
   // Fast asynchronous initialization
   try {
     await SupabaseService.initialize();
@@ -46,24 +72,25 @@ class PoliticalPartyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
 
-    return ErrorBoundary(
-      child: MaterialApp(
-        title: 'களப்பணி தளம்',
-        debugShowCheckedModeBanner: false,
-        theme: themeProvider.themeData,
-        locale: themeProvider.locale,
-        supportedLocales: const [
-          Locale('ta'), // Tamil (Default)
-          Locale('en'), // English
-        ],
-        localizationsDelegates: const [
-          AppLocalizationsDelegate(),
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        home: const SplashScreen(),
-      ),
+    return MaterialApp(
+      title: 'களப்பணி தளம்',
+      debugShowCheckedModeBanner: false,
+      theme: themeProvider.themeData,
+      locale: themeProvider.locale,
+      supportedLocales: const [
+        Locale('ta'), // Tamil (Default)
+        Locale('en'), // English
+      ],
+      localizationsDelegates: const [
+        AppLocalizationsDelegate(),
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      builder: (context, child) {
+        return ErrorBoundary(child: child ?? const SizedBox.shrink());
+      },
+      home: const SplashScreen(),
     );
   }
 }

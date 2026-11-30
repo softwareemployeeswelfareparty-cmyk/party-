@@ -148,11 +148,21 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final res = await _supabase.verifyEmailOtp(
-        email: _pendingEmail!,
-        token: otpCode.trim(),
-        type: _isSignUpFlow ? OtpType.signup : OtpType.email,
-      );
+      AuthResponse res;
+      try {
+        res = await _supabase.verifyEmailOtp(
+          email: _pendingEmail!,
+          token: otpCode.trim(),
+          type: OtpType.email,
+        );
+      } catch (firstErr) {
+        // Fallback for signup confirmation token if configured
+        res = await _supabase.verifyEmailOtp(
+          email: _pendingEmail!,
+          token: otpCode.trim(),
+          type: OtpType.signup,
+        );
+      }
 
       if (res.user != null) {
         // Fetch or load profile

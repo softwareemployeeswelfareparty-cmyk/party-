@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../providers/auth_provider.dart';
@@ -21,27 +22,70 @@ class OtpVerificationScreen extends StatefulWidget {
 }
 
 class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
-  final List<TextEditingController> _controllers = List.generate(6, (_) => TextEditingController());
-  final List<FocusNode> _focusNodes = List.generate(6, (_) => FocusNode());
+  int _digitCount = 8; // Default to 8 digits as requested, toggleable to 6
+  late List<TextEditingController> _controllers;
+  late List<FocusNode> _focusNodes;
 
   @override
-  void dispose() {
+  void initState() {
+    super.initState();
+    _initControllers(_digitCount);
+  }
+
+  void _initControllers(int count) {
+    _controllers = List.generate(count, (_) => TextEditingController());
+    _focusNodes = List.generate(count, (_) => FocusNode());
+  }
+
+  void _disposeControllers() {
     for (var c in _controllers) {
       c.dispose();
     }
     for (var f in _focusNodes) {
       f.dispose();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposeControllers();
     super.dispose();
+  }
+
+  void _switchDigitCount(int count) {
+    if (_digitCount == count) return;
+    setState(() {
+      _disposeControllers();
+      _digitCount = count;
+      _initControllers(count);
+    });
   }
 
   String get _otpCode => _controllers.map((c) => c.text.trim()).join();
 
+  void _pasteFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim().replaceAll(RegExp(r'\D'), '') ?? '';
+    if (text.length == 6 || text.length == 8) {
+      if (text.length != _digitCount) {
+        _switchDigitCount(text.length);
+      }
+      for (int i = 0; i < text.length; i++) {
+        _controllers[i].text = text[i];
+      }
+      _verify();
+    } else if (text.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('நகலெடுக்கப்பட்ட குறியீடு 6 அல்லது 8 இலக்கமாக இருக்க வேண்டும்: $text')),
+      );
+    }
+  }
+
   void _verify() async {
     final code = _otpCode;
-    if (code.length != 6) {
+    if (code.length != _digitCount) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('6-இலக்க OTP குறியீட்டை முழுமையாக உள்ளிடவும்')),
+        SnackBar(content: Text('$_digitCount-இலக்க OTP குறியீட்டை முழுமையாக உள்ளிடவும்')),
       );
       return;
     }
@@ -87,6 +131,10 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     final themeProvider = Provider.of<ThemeProvider>(context);
     final partyTheme = themeProvider.currentPartyTheme;
 
+    final boxWidth = _digitCount == 8 ? 35.0 : 44.0;
+    final boxHeight = _digitCount == 8 ? 50.0 : 56.0;
+    final fontSize = _digitCount == 8 ? 19.0 : 22.0;
+
     return Scaffold(
       appBar: AppBar(
         title: Text(loc.text('verify_and_continue')),
@@ -94,21 +142,20 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 20.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const SizedBox(height: 16),
               Container(
-                width: 72,
-                height: 72,
+                width: 68,
+                height: 68,
                 decoration: BoxDecoration(
                   color: partyTheme.primaryColor.withOpacity(0.08),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.mark_email_read_rounded, size: 40, color: partyTheme.primaryColor),
+                child: Icon(Icons.mark_email_read_rounded, size: 38, color: partyTheme.primaryColor),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               Text(
                 loc.text('otp_sent_to'),
                 textAlign: TextAlign.center,
@@ -120,37 +167,67 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 20),
 
-              // 6 OTP Digit Inputs
+              // 6-digit or 8-digit selector toggle
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade200,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildToggleButton(
+                      label: '8 இலக்கங்கள் (8 Digits)',
+                      isSelected: _digitCount == 8,
+                      onTap: () => _switchDigitCount(8),
+                      activeColor: partyTheme.primaryColor,
+                    ),
+                    const SizedBox(width: 4),
+                    _buildToggleButton(
+                      label: '6 இலக்கங்கள் (6 Digits)',
+                      isSelected: _digitCount == 6,
+                      onTap: () => _switchDigitCount(6),
+                      activeColor: partyTheme.primaryColor,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              // OTP Digit Inputs
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: List.generate(6, (index) {
-                  return SizedBox(
-                    width: 44,
-                    height: 56,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(_digitCount, (index) {
+                  return Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                    width: boxWidth,
+                    height: boxHeight,
                     child: TextField(
                       controller: _controllers[index],
                       focusNode: _focusNodes[index],
                       keyboardType: TextInputType.number,
                       textAlign: TextAlign.center,
                       maxLength: 1,
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                      style: TextStyle(fontSize: fontSize, fontWeight: FontWeight.bold),
                       decoration: InputDecoration(
                         counterText: '',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        contentPadding: EdgeInsets.zero,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                         focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(8),
                           borderSide: BorderSide(color: partyTheme.primaryColor, width: 2),
                         ),
                       ),
                       onChanged: (val) {
-                        if (val.isNotEmpty && index < 5) {
+                        if (val.isNotEmpty && index < _digitCount - 1) {
                           _focusNodes[index + 1].requestFocus();
                         } else if (val.isEmpty && index > 0) {
                           _focusNodes[index - 1].requestFocus();
                         }
-                        if (_otpCode.length == 6) {
+                        if (_otpCode.length == _digitCount) {
                           _verify();
                         }
                       },
@@ -158,7 +235,15 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                   );
                 }),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+
+              // Paste from Clipboard Button
+              TextButton.icon(
+                onPressed: _pasteFromClipboard,
+                icon: const Icon(Icons.paste_rounded, size: 16),
+                label: const Text('நகலெடுத்த குறியீட்டை ஒட்டுக (Paste OTP)', style: TextStyle(fontSize: 13)),
+              ),
+              const SizedBox(height: 12),
 
               // Expiry Note
               Container(
@@ -179,29 +264,35 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
 
               if (auth.errorMessage != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16.0),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.red.shade200),
+                  ),
                   child: Text(
                     auth.errorMessage!,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.red, fontSize: 13, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: Colors.red.shade800, fontSize: 13, fontWeight: FontWeight.w600),
                   ),
                 ),
 
               SizedBox(
                 width: double.infinity,
-                height: 52,
+                height: 50,
                 child: ElevatedButton(
                   onPressed: auth.isLoading ? null : _verify,
                   child: auth.isLoading
-                      ? const CircularProgressIndicator(color: Colors.white)
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                       : Text(loc.text('verify_and_continue')),
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
 
               // Resend Cooldown Timer
               TextButton(
@@ -217,6 +308,32 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildToggleButton({
+    required String label,
+    required bool isSelected,
+    required VoidCallback onTap,
+    required Color activeColor,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: isSelected ? activeColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            color: isSelected ? Colors.white : Colors.grey.shade800,
           ),
         ),
       ),

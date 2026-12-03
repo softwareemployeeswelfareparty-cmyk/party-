@@ -6,6 +6,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../leader/leader_dashboard_screen.dart';
 import '../member/member_home_screen.dart';
+import 'signup_screen.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
   final String email;
@@ -97,9 +98,19 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       if (widget.isSignUp) {
         // Return true to SignUpScreen to complete profile
         Navigator.of(context).pop(true);
+      } else if (auth.userProfile == null) {
+        // Email verified, but profile hasn't been created yet -> finish registration
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const SignUpScreen(skipEmailOtp: true)),
+        );
       } else {
-        // Sign-in successful -> navigate to Leader or Member dashboard
-        if (auth.userProfile?.isLeader == true) {
+        // Load saved party theme automatically and navigate to dashboard
+        final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
+        if (auth.userProfile?.partyCode != null) {
+          themeProvider.setPartyCode(auth.userProfile!.partyCode!);
+        }
+
+        if (auth.userProfile!.isLeader) {
           Navigator.of(context).pushAndRemoveUntil(
             MaterialPageRoute(builder: (_) => const LeaderDashboardScreen()),
             (route) => false,

@@ -5,10 +5,14 @@ import '../../../core/localization/app_localizations.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/disclaimer_banner.dart';
+import '../leader/leader_dashboard_screen.dart';
+import '../member/member_home_screen.dart';
 import 'otp_verification_screen.dart';
 
 class SignUpScreen extends StatefulWidget {
-  const SignUpScreen({super.key});
+  final bool skipEmailOtp;
+
+  const SignUpScreen({super.key, this.skipEmailOtp = false});
 
   @override
   State<SignUpScreen> createState() => _SignUpScreenState();
@@ -41,8 +45,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
   void initState() {
     super.initState();
     final auth = Provider.of<AuthProvider>(context, listen: false);
-    // Default to TVK
-    auth.setSelectedParty('TVK', 'TVK');
+    // Default to TVK without notifying during build
+    auth.setSelectedParty('TVK', 'TVK', notify: false);
+    auth.clearError(notify: false);
   }
 
   @override
@@ -66,16 +71,39 @@ class _SignUpScreenState extends State<SignUpScreen> {
   void _proceedToEmail() {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     if (auth.selectedPartyCode == null) return;
+    auth.clearError(notify: false);
     setState(() {
       // Default public profile: ON for Leaders, OFF for Members
       _showPublicProfile = (auth.selectedRole == 'leader');
-      _currentStep = 1;
+      _currentStep = widget.skipEmailOtp ? 2 : 1;
     });
+  }
+
+  void _navigateToDashboard(AuthProvider auth, ThemeProvider themeProvider) {
+    final code = auth.userProfile?.partyCode ?? auth.selectedPartyCode ?? 'TVK';
+    themeProvider.setPartyCode(code);
+
+    if (auth.userProfile?.isLeader == true) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LeaderDashboardScreen()),
+        (route) => false,
+      );
+    } else {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const MemberHomeScreen()),
+        (route) => false,
+      );
+    }
   }
 
   void _sendOtp() async {
     final email = _emailController.text.trim();
-    if (email.isEmpty || !email.contains('@')) return;
+    if (email.isEmpty || !email.contains('@') || !email.contains('.')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('சரியான மின்னஞ்சல் முகவரியை உள்ளிடவும்')),
+      );
+      return;
+    }
 
     final auth = Provider.of<AuthProvider>(context, listen: false);
     final success = await auth.sendOtp(email: email, isSignUp: true);
@@ -92,6 +120,12 @@ class _SignUpScreenState extends State<SignUpScreen> {
       );
 
       if (verified == true && mounted) {
+        // If this email already completed profile earlier, keep permanent party and go to dashboard
+        if (auth.userProfile != null) {
+          final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
+          _navigateToDashboard(auth, themeProvider);
+          return;
+        }
         setState(() {
           _currentStep = 2; // Move to Profile Details
         });
@@ -138,7 +172,12 @@ class _SignUpScreenState extends State<SignUpScreen> {
     );
 
     if (success && mounted) {
-      Navigator.of(context).pop(); // Return to splash or redirect to dashboard
+      final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
+      _navigateToDashboard(auth, themeProvider);
+    } else if (!success && mounted && auth.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(auth.errorMessage!), backgroundColor: Colors.red.shade700),
+      );
     }
   }
 
@@ -256,6 +295,21 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                           ),
                         ),
+                        if (auth.errorMessage != null) ...[
+                          const SizedBox(height: 16),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.red.shade50,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.red.shade200),
+                            ),
+                            child: Text(
+                              auth.errorMessage!,
+                              style: TextStyle(color: Colors.red.shade800, fontSize: 13),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 24),
                         SizedBox(
                           width: double.infinity,

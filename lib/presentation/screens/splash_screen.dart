@@ -63,8 +63,8 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 
     if (authProvider.userProfile != null) {
       final user = authProvider.userProfile!;
-      // Set active party theme
-      Provider.of<ThemeProvider>(context, listen: false).setPartyCode(user.partyId);
+      // Set active party theme using party code (fallback to TVK if unavailable)
+      Provider.of<ThemeProvider>(context, listen: false).setPartyCode(user.partyCode ?? 'TVK');
 
       if (user.isLeader) {
         Navigator.of(context).pushReplacement(

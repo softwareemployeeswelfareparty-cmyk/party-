@@ -41,10 +41,15 @@ class AuthProvider extends ChangeNotifier {
   HandleStatus get handleStatus => _handleStatus;
   bool get isAuthenticated => _supabase.isAuthenticated;
 
-  void setSelectedParty(String code, String id) {
+  void setSelectedParty(String code, String id, {bool notify = true}) {
     _selectedPartyCode = code;
     _selectedPartyId = id;
-    notifyListeners();
+    if (notify) notifyListeners();
+  }
+
+  void clearError({bool notify = true}) {
+    _errorMessage = null;
+    if (notify) notifyListeners();
   }
 
   void setSelectedRole(String role) {
@@ -149,28 +154,31 @@ class AuthProvider extends ChangeNotifier {
 
     try {
       AuthResponse res;
+      final primaryType = _isSignUpFlow ? OtpType.signup : OtpType.email;
+      final fallbackType = _isSignUpFlow ? OtpType.email : OtpType.signup;
       try {
         res = await _supabase.verifyEmailOtp(
           email: _pendingEmail!,
           token: otpCode.trim(),
-          type: OtpType.email,
+          type: primaryType,
         );
       } catch (firstErr) {
-        // Fallback for signup confirmation token if configured
+        // Fallback if Supabase issued a magiclink/email token during signup or vice versa
         res = await _supabase.verifyEmailOtp(
           email: _pendingEmail!,
           token: otpCode.trim(),
-          type: OtpType.signup,
+          type: fallbackType,
         );
       }
 
       if (res.user != null) {
         // Fetch or load profile
         await loadCurrentUserProfile();
-        
-        // If sign-in flow: verify party matches
-        if (!_isSignUpFlow && _userProfile != null) {
-          if (_selectedPartyId != null && _userProfile!.partyId != _selectedPartyId) {
+
+        // If sign-in flow: verify party matches only if a party was explicitly chosen
+        if (!_isSignUpFlow && _userProfile != null && _selectedPartyCode != null) {
+          final loadedCode = _userProfile!.partyCode;
+          if (loadedCode != null && loadedCode.toUpperCase() != _selectedPartyCode!.toUpperCase()) {
             await _supabase.signOut();
             _errorMessage = 'இந்தக் கணக்கு வேறு ஒரு கட்சிக்கு பதிவு செய்யப்பட்டுள்ளது. கட்சியை மாற்ற இயலாது.';
             _isLoading = false;
@@ -212,16 +220,31 @@ class AuthProvider extends ChangeNotifier {
     required bool showPublicProfile,
   }) async {
     final user = _supabase.currentUser;
-    if (user == null || _selectedPartyId == null) return false;
+    final partyCode = _selectedPartyCode ?? _selectedPartyId;
+    if (user == null || partyCode == null) {
+      _errorMessage = 'உறுப்பினர் அமர்வு அல்லது கட்சி தகவல் இல்லை. மீண்டும் முயற்சிக்கவும்.';
+      notifyListeners();
+      return false;
+    }
 
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
+      // Resolve real UUID from public.parties table
+      final partyUuid = await _supabase.getPartyUuidByCode(partyCode);
+      if (partyUuid == null) {
+        _isLoading = false;
+        _errorMessage = 'தேர்ந்தெடுக்கப்பட்ட கட்சி ($partyCode) தரவுத்தளத்தில் காணப்படவில்லை. SQL அமைப்பைச் சரிபார்க்கவும்.';
+        notifyListeners();
+        return false;
+      }
+
       final profile = UserProfile(
         id: user.id,
-        partyId: _selectedPartyId!,
+        partyId: partyUuid,
+        partyCode: partyCode.toUpperCase(),
         role: _selectedRole,
         handle: handle.trim().replaceAll('@', ''),
         fullName: fullName.trim(),

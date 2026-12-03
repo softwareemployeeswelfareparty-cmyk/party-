@@ -75,12 +75,26 @@ class SupabaseService {
     }
   }
 
-  /// Fetch user profile
+  /// Resolve party UUID from party code (e.g. 'TVK' -> UUID)
+  Future<String?> getPartyUuidByCode(String code) async {
+    try {
+      final data = await client
+          .from('parties')
+          .select('id')
+          .eq('code', code.trim().toUpperCase())
+          .maybeSingle();
+      return data?['id'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetch user profile with party code
   Future<UserProfile?> getUserProfile(String userId) async {
     try {
       final data = await client
           .from('profiles')
-          .select()
+          .select('*, parties(code)')
           .eq('id', userId)
           .maybeSingle();
       if (data == null) return null;

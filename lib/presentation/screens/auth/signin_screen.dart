@@ -137,6 +137,7 @@ class _SignInScreenState extends State<SignInScreen> {
                                     side: BorderSide(color: Colors.red.shade400),
                                   ),
                                   onPressed: () {
+                                    authProvider.clearError(notify: false);
                                     Navigator.of(context).push(
                                       MaterialPageRoute(builder: (_) => const SignUpScreen()),
                                     );
@@ -195,6 +196,7 @@ class _SignInScreenState extends State<SignInScreen> {
                       Center(
                         child: TextButton(
                           onPressed: () {
+                            authProvider.clearError(notify: false);
                             Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => const SignUpScreen()),
                             );

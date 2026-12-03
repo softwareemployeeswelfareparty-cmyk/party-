@@ -1,6 +1,7 @@
 class UserProfile {
   final String id;
   final String partyId;
+  final String? partyCode;
   final String role; // 'leader' or 'member'
   final String handle;
   final String fullName;
@@ -28,6 +29,7 @@ class UserProfile {
   UserProfile({
     required this.id,
     required this.partyId,
+    this.partyCode,
     required this.role,
     required this.handle,
     required this.fullName,
@@ -56,9 +58,14 @@ class UserProfile {
   bool get isLeader => role == 'leader';
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
+    String? resolvedPartyCode = json['party_code'] as String?;
+    if (resolvedPartyCode == null && json['parties'] is Map) {
+      resolvedPartyCode = (json['parties'] as Map)['code'] as String?;
+    }
     return UserProfile(
       id: json['id'] as String,
       partyId: json['party_id'] as String,
+      partyCode: resolvedPartyCode,
       role: json['role'] as String? ?? 'member',
       handle: json['handle'] as String? ?? '',
       fullName: json['full_name'] as String? ?? '',

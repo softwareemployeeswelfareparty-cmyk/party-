@@ -34,16 +34,17 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
     });
   }
 
-  void _loadDashboardData() {
+  Future<void> _loadDashboardData() async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     final teamProv = Provider.of<TeamProvider>(context, listen: false);
     final taskProv = Provider.of<TaskProvider>(context, listen: false);
 
     if (auth.userProfile != null) {
-      final teamId = auth.userProfile!.id; // or user's managed team
-      teamProv.loadTeamData(teamId);
-      taskProv.fetchTasks(teamId: teamId, isLeader: true);
-      teamProv.fetchEditRequests();
+      final realTeamId = await teamProv.ensureAndLoadLeaderTeam();
+      if (realTeamId != null) {
+        await taskProv.fetchTasks(teamId: realTeamId, isLeader: true);
+        await teamProv.fetchEditRequests();
+      }
     }
   }
 
@@ -171,6 +172,7 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                               label: loc.text('my_team'),
                               icon: Icons.groups_rounded,
                               color: Colors.indigo,
+                              badgeCount: teamProv.incomingRequests.length,
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute(builder: (_) => const MyTeamScreen()),
                               ),

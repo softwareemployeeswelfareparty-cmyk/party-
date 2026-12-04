@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/team_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/party_glass_card.dart';
 
@@ -92,11 +93,14 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             ElevatedButton(
               onPressed: () async {
                 final user = SupabaseService.instance.currentUser;
-                final auth = Provider.of<AuthProvider>(context, listen: false);
+                final teamProv = Provider.of<TeamProvider>(context, listen: false);
                 if (user == null || titleController.text.trim().isEmpty) return;
 
+                final teamId = teamProv.team?.id ?? await teamProv.ensureAndLoadLeaderTeam();
+                if (teamId == null) return;
+
                 await SupabaseService.instance.client.from('announcements').insert({
-                  'team_id': auth.userProfile?.id ?? user.id,
+                  'team_id': teamId,
                   'sender_id': user.id,
                   'title': titleController.text.trim(),
                   'content': contentController.text.trim(),

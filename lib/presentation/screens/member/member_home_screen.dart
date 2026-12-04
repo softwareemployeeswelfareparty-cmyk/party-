@@ -4,6 +4,7 @@ import '../../../core/localization/app_localizations.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/gamification_provider.dart';
 import '../../providers/task_provider.dart';
+import '../../providers/team_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/disclaimer_banner.dart';
 import '../../widgets/particle_celebration.dart';
@@ -12,6 +13,7 @@ import '../common/announcements_screen.dart';
 import '../common/events_screen.dart';
 import '../common/settings_screen.dart';
 import 'member_profile_screen.dart';
+import 'member_team_screen.dart';
 import 'task_submit_screen.dart';
 
 class MemberHomeScreen extends StatefulWidget {
@@ -34,10 +36,12 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     final taskProv = Provider.of<TaskProvider>(context, listen: false);
     final gameProv = Provider.of<GamificationProvider>(context, listen: false);
+    final teamProv = Provider.of<TeamProvider>(context, listen: false);
 
     if (auth.userProfile != null) {
       taskProv.fetchTasks(teamId: '', isLeader: false);
       gameProv.loadGamificationData();
+      teamProv.loadMemberTeamState();
     }
   }
 
@@ -47,6 +51,7 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
     final auth = Provider.of<AuthProvider>(context);
     final taskProv = Provider.of<TaskProvider>(context);
     final gameProv = Provider.of<GamificationProvider>(context);
+    final teamProv = Provider.of<TeamProvider>(context);
     final themeProvider = Provider.of<ThemeProvider>(context);
     final partyTheme = themeProvider.currentPartyTheme;
 
@@ -61,6 +66,30 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
           ],
         ),
         actions: [
+          Stack(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.groups_outlined),
+                tooltip: 'எனது அணி & அழைப்புகள்',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const MemberTeamScreen()),
+                ),
+              ),
+              if (teamProv.incomingRequests.isNotEmpty)
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                    child: Text(
+                      '${teamProv.incomingRequests.length}',
+                      style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           IconButton(
             icon: const Icon(Icons.campaign_outlined),
             onPressed: () => Navigator.of(context).push(
@@ -150,6 +179,66 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                         ),
                       ),
                       const SizedBox(height: 18),
+
+                      // Team Invites / Join Team Banner
+                      if (teamProv.incomingRequests.isNotEmpty || teamProv.memberCurrentTeam == null)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 16, right: 16, bottom: 14),
+                          child: InkWell(
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const MemberTeamScreen()),
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: teamProv.incomingRequests.isNotEmpty
+                                    ? Colors.orange.shade50
+                                    : Colors.indigo.shade50,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: teamProv.incomingRequests.isNotEmpty
+                                      ? Colors.orange.shade300
+                                      : Colors.indigo.shade200,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    teamProv.incomingRequests.isNotEmpty
+                                        ? Icons.mark_email_unread_rounded
+                                        : Icons.group_add_rounded,
+                                    color: teamProv.incomingRequests.isNotEmpty
+                                        ? Colors.deepOrange
+                                        : Colors.indigo,
+                                    size: 28,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          teamProv.incomingRequests.isNotEmpty
+                                              ? 'உங்களுக்கு ${teamProv.incomingRequests.length} அணி அழைப்பு வந்துள்ளது!'
+                                              : 'அணியில் சேர / கோரிக்கை அனுப்ப',
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                        ),
+                                        Text(
+                                          teamProv.incomingRequests.isNotEmpty
+                                              ? 'தட்டி அழைப்பை ஏற்கவும் (Tap to Accept)'
+                                              : 'தலைவரின் @handle அல்லது Team Code மூலம் சேரவும்',
+                                          style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
 
                       // Achievements Summary: Points & Badges
                       Padding(

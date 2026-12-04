@@ -1,0 +1,1942 @@
+-- ==============================================================================
+-- POLITICAL PARTY SOCIAL MEDIA TASK MANAGEMENT PLATFORM
+-- Multi-party Architecture with Strict Postgres Row-Level Security (RLS)
+-- DPDP Act 2023 Compliant, Anti-Abuse, Deputy Access Control & Audit Logging
+-- ==============================================================================
+
+-- 1. EXTENSIONS
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- Enable pg_cron if supported by environment
+-- CREATE EXTENSION IF NOT EXISTS "pg_cron";
+
+-- ==============================================================================
+-- 2. ENUMS & DOMAINS
+-- ==============================================================================
+DO $$ BEGIN
+    CREATE TYPE user_role AS ENUM ('leader', 'member');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE member_status AS ENUM ('active', 'inactive', 'pending_approval', 'removed');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE task_submission_status AS ENUM ('pending', 'approved', 'rejected', 'pending_reapproval');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE social_platform AS ENUM ('instagram', 'facebook', 'youtube', 'x', 'whatsapp');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE rsvp_status AS ENUM ('coming', 'cant_come', 'pending');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE edit_request_status AS ENUM ('pending', 'approved', 'rejected');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+-- ==============================================================================
+-- 3. TABLES
+-- ==============================================================================
+
+-- 3.1 PARTIES TABLE
+CREATE TABLE IF NOT EXISTS public.parties (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    code TEXT UNIQUE NOT NULL, -- e.g. 'TVK', 'DMK', 'AIADMK', 'BJP', 'INC', 'NTK', 'PMK'
+    name_en TEXT NOT NULL,
+    name_ta TEXT NOT NULL,
+    primary_color TEXT NOT NULL,     -- Hex color e.g. '#800020'
+    secondary_color TEXT NOT NULL,   -- Hex color e.g. '#FFD700'
+    accent_color TEXT NOT NULL,      -- Hex color
+    gradient_start TEXT NOT NULL,
+    gradient_end TEXT NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Seed Initial Political Parties in Tamil Nadu
+INSERT INTO public.parties (code, name_en, name_ta, primary_color, secondary_color, accent_color, gradient_start, gradient_end)
+VALUES 
+    ('TVK', 'Tamilaga Vettri Kazhagam', 'தமிழக வெற்றிக் கழகம்', '#800020', '#FFD700', '#C41E3A', '#800020', '#D4AF37'),
+    ('DMK', 'Dravida Munnetra Kazhagam', 'திராவிட முன்னேற்றக் கழகம்', '#000000', '#E50914', '#B71C1C', '#000000', '#D32F2F'),
+    ('AIADMK', 'All India Anna Dravida Munnetra Kazhagam', 'அனைத்திந்திய அண்ணா திராவிட முன்னேற்றக் கழகம்', '#1B5E20', '#D32F2F', '#000000', '#1B5E20', '#000000'),
+    ('BJP', 'Bharatiya Janata Party', 'பாரதிய ஜனதா கட்சி', '#FF9933', '#138808', '#000080', '#FF9933', '#138808'),
+    ('INC', 'Indian National Congress', 'இந்திய தேசிய காங்கிரஸ்', '#0055A5', '#1976D2', '#388E3C', '#0055A5', '#388E3C'),
+    ('NTK', 'Naam Tamilar Katchi', 'நாம் தமிழர் கட்சி', '#B71C1C', '#FBC02D', '#212121', '#B71C1C', '#FBC02D'),
+    ('PMK', 'Pattali Makkal Katchi', 'பாட்டாளி மக்கள் கட்சி', '#FFD700', '#1565C0', '#D32F2F', '#FFD700', '#1565C0')
+ON CONFLICT (code) DO UPDATE SET
+    name_en = EXCLUDED.name_en,
+    name_ta = EXCLUDED.name_ta,
+    primary_color = EXCLUDED.primary_color,
+    secondary_color = EXCLUDED.secondary_color,
+    gradient_start = EXCLUDED.gradient_start,
+    gradient_end = EXCLUDED.gradient_end;
+
+-- 3.2 PROFILES TABLE
+CREATE TABLE IF NOT EXISTS public.profiles (
+    id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    party_id UUID NOT NULL REFERENCES public.parties(id) ON DELETE RESTRICT,
+    role user_role NOT NULL DEFAULT 'member',
+    handle TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    photo_url TEXT,
+    district TEXT NOT NULL,
+    constituency TEXT NOT NULL,
+    ward TEXT NOT NULL,
+    party_position TEXT NOT NULL,
+    -- Private details (Visible only to team leader & self)
+    phone TEXT,
+    address TEXT,
+    social_links JSONB DEFAULT '{}'::jsonb, -- {"instagram":"", "facebook":"", "youtube":"", "x":""}
+    consent_leader_view BOOLEAN NOT NULL DEFAULT TRUE,
+    -- DPDP & Public Profile Controls
+    show_public_profile BOOLEAN NOT NULL, -- Default true for leader, false for member
+    is_verified BOOLEAN NOT NULL DEFAULT FALSE, -- Verified by leader/admin vs "Self-declared"
+    preferred_language TEXT NOT NULL DEFAULT 'ta', -- 'ta' or 'en'
+    reduce_animations BOOLEAN NOT NULL DEFAULT FALSE,
+    large_text_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    quiet_hours_start TIME,
+    quiet_hours_end TIME,
+    notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    status member_status NOT NULL DEFAULT 'active',
+    deleted_at TIMESTAMPTZ, -- Soft delete (30-day restore window)
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Case-insensitive unique handle globally across all parties
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_handle_lower ON public.profiles(LOWER(handle));
+CREATE INDEX IF NOT EXISTS idx_profiles_party ON public.profiles(party_id);
+CREATE INDEX IF NOT EXISTS idx_profiles_deleted_at ON public.profiles(deleted_at);
+
+-- 3.3 TEAMS TABLE
+CREATE TABLE IF NOT EXISTS public.teams (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    party_id UUID NOT NULL REFERENCES public.parties(id) ON DELETE RESTRICT,
+    leader_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    team_name TEXT NOT NULL,
+    team_code TEXT UNIQUE NOT NULL, -- 6-8 character code, regenerable
+    deputy_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    deputy_active_from TIMESTAMPTZ,
+    deputy_active_until TIMESTAMPTZ,
+    leaderboard_visible_to_members BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_teams_party ON public.teams(party_id);
+CREATE INDEX IF NOT EXISTS idx_teams_leader ON public.teams(leader_id);
+CREATE INDEX IF NOT EXISTS idx_teams_code ON public.teams(team_code);
+
+-- 3.4 TEAM GROUPS (Sub-groups like 'Video Team', 'Ward 5')
+CREATE TABLE IF NOT EXISTS public.team_groups (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    team_id UUID NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3.5 TEAM MEMBERS TABLE
+CREATE TABLE IF NOT EXISTS public.team_members (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    team_id UUID NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    group_id UUID REFERENCES public.team_groups(id) ON DELETE SET NULL,
+    status member_status NOT NULL DEFAULT 'active',
+    joined_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (team_id, member_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_team_members_member ON public.team_members(member_id);
+CREATE INDEX IF NOT EXISTS idx_team_members_team ON public.team_members(team_id);
+
+-- 3.6 TEAM INVITES & JOIN REQUESTS
+CREATE TABLE IF NOT EXISTS public.team_invites_requests (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    team_id UUID NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
+    sender_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    recipient_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    type TEXT NOT NULL CHECK (type IN ('invite', 'request')), -- 'invite' (leader->member) or 'request' (member->leader)
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected', 'cancelled')),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3.7 TASKS TABLE
+CREATE TABLE IF NOT EXISTS public.tasks (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    team_id UUID NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
+    creator_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    task_number SERIAL,
+    title TEXT NOT NULL,
+    event_name TEXT,
+    deadline TIMESTAMPTZ NOT NULL,
+    platforms TEXT[] NOT NULL DEFAULT '{}', -- ARRAY['instagram', 'facebook', 'youtube', 'x', 'whatsapp']
+    notes TEXT,
+    is_template BOOLEAN NOT NULL DEFAULT FALSE,
+    template_name TEXT,
+    reminders_config JSONB DEFAULT '[24, 2]'::jsonb, -- hours before deadline e.g. [24, 2]
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_team ON public.tasks(team_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_deadline ON public.tasks(deadline);
+
+-- 3.8 TASK ASSIGNMENTS TABLE
+CREATE TABLE IF NOT EXISTS public.task_assignments (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    task_id UUID NOT NULL REFERENCES public.tasks(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    is_completed BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (task_id, member_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_assignments_member ON public.task_assignments(member_id);
+CREATE INDEX IF NOT EXISTS idx_task_assignments_task ON public.task_assignments(task_id);
+
+-- 3.9 TASK SUBMISSIONS TABLE
+CREATE TABLE IF NOT EXISTS public.task_submissions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    task_id UUID NOT NULL REFERENCES public.tasks(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL, -- 'instagram', 'facebook', 'youtube', 'x', 'whatsapp'
+    post_link TEXT,         -- Validated URL for social platforms
+    is_whatsapp_shared BOOLEAN DEFAULT FALSE,
+    status task_submission_status NOT NULL DEFAULT 'pending',
+    rejection_reason TEXT,
+    reviewed_by UUID REFERENCES public.profiles(id),
+    reviewed_at TIMESTAMPTZ,
+    points_awarded INTEGER DEFAULT 0,
+    is_on_time BOOLEAN DEFAULT TRUE,
+    submitted_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (task_id, member_id, platform)
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_submissions_member ON public.task_submissions(member_id);
+CREATE INDEX IF NOT EXISTS idx_task_submissions_task ON public.task_submissions(task_id);
+
+-- 3.10 SENSITIVE PROFILE EDIT REQUESTS
+CREATE TABLE IF NOT EXISTS public.profile_edit_requests (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    team_id UUID NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
+    reviewer_id UUID REFERENCES public.profiles(id),
+    requested_changes JSONB NOT NULL, -- {"ward": "New Ward", "constituency": "...", "district": "...", "party_position": "...", "handle": "..."}
+    status edit_request_status NOT NULL DEFAULT 'pending',
+    rejection_reason TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    reviewed_at TIMESTAMPTZ
+);
+
+-- 3.11 ANNOUNCEMENTS TABLE
+CREATE TABLE IF NOT EXISTS public.announcements (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    team_id UUID NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
+    sender_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    target_group_id UUID REFERENCES public.team_groups(id) ON DELETE SET NULL,
+    target_member_ids UUID[], -- NULL means all team members
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS public.announcement_reads (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    announcement_id UUID NOT NULL REFERENCES public.announcements(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    read_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(announcement_id, user_id)
+);
+
+-- 3.12 EVENTS TABLE
+CREATE TABLE IF NOT EXISTS public.events (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    team_id UUID NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
+    creator_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    title TEXT NOT NULL,
+    description TEXT,
+    event_date TIMESTAMPTZ NOT NULL,
+    location TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS public.event_rsvps (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    event_id UUID NOT NULL REFERENCES public.events(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    rsvp_status rsvp_status NOT NULL DEFAULT 'pending',
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(event_id, user_id)
+);
+
+-- 3.13 DEVICE TOKENS TABLE (FCM)
+CREATE TABLE IF NOT EXISTS public.device_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,
+    platform TEXT NOT NULL DEFAULT 'android',
+    last_seen TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON public.device_tokens(user_id);
+
+-- 3.14 AUDIT LOGS TABLE
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    party_id UUID NOT NULL REFERENCES public.parties(id),
+    team_id UUID REFERENCES public.teams(id),
+    actor_id UUID NOT NULL REFERENCES public.profiles(id),
+    action TEXT NOT NULL, -- 'deputy_task_create', 'deputy_approve', 'member_remove', 'team_code_regenerate', etc.
+    target_type TEXT NOT NULL,
+    target_id UUID,
+    details JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3.15 DPDP PRIVACY PROFILE VIEW LOGS
+CREATE TABLE IF NOT EXISTS public.profile_view_logs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    viewer_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    viewed_profile_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    party_id UUID NOT NULL REFERENCES public.parties(id),
+    viewed_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3.16 USER BLOCKS & REPORTS (Anti-abuse)
+CREATE TABLE IF NOT EXISTS public.user_blocks (
+    blocker_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    blocked_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (blocker_id, blocked_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.user_reports (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    reporter_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    reported_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    details TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3.17 POINTS & BADGES
+CREATE TABLE IF NOT EXISTS public.badges (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    code TEXT UNIQUE NOT NULL, -- 'FIRST_POST', '10_APPROVED', '50_APPROVED', '100_APPROVED', '7_DAY_STREAK', 'TOP_PERFORMER'
+    name_en TEXT NOT NULL,
+    name_ta TEXT NOT NULL,
+    description_en TEXT NOT NULL,
+    description_ta TEXT NOT NULL,
+    icon_name TEXT NOT NULL
+);
+
+INSERT INTO public.badges (code, name_en, name_ta, description_en, description_ta, icon_name)
+VALUES
+    ('FIRST_POST', 'First Milestone', 'முதல் பதிவு', 'Successfully submitted your first approved post', 'முதல் அங்கீகரிக்கப்பட்ட பதிவை முடித்தமைக்கு', 'rocket_launch'),
+    ('10_APPROVED', 'Active Contributor', 'செயல் வீரர் (10)', 'Completed 10 approved posts', '10 பதிவுகளை வெற்றிகரமாக முடித்தமைக்கு', 'verified'),
+    ('50_APPROVED', 'Party Champion', 'களப் போராளி (50)', 'Completed 50 approved posts', '50 சமூக ஊடகப் பணிகளை முடித்தமைக்கு', 'military_tech'),
+    ('100_APPROVED', 'Centurion Veteran', 'நூற்றாண்டு நாயகன் (100)', 'Completed 100 approved posts', '100 பணிகளை வெற்றிகரமாக முடித்த சாதனையாளர்', 'workspace_premium'),
+    ('7_DAY_STREAK', '7-Day Streak', 'தொடர் 7 நாள் சாதனை', 'Active every day for 7 consecutive days', 'தொடர்ந்து 7 நாட்கள் களப்பணி ஆற்றியமைக்கு', 'local_fire_department'),
+    ('TOP_PERFORMER', 'Top Performer', 'மாதத்தின் சிறந்த சாதனையாளர்', 'Highest completed tasks in the team this month', 'இந்த மாதத்தில் அணியின் முதன்மை சாதனையாளர்', 'emoji_events')
+ON CONFLICT (code) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.user_badges (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    badge_id UUID NOT NULL REFERENCES public.badges(id) ON DELETE CASCADE,
+    earned_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(user_id, badge_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.points_ledger (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    points INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    task_id UUID REFERENCES public.tasks(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ==============================================================================
+-- 4. HELPER FUNCTIONS & RPCs
+-- ==============================================================================
+
+-- 4.1 Check Handle Availability globally (case-insensitive)
+CREATE OR REPLACE FUNCTION public.check_handle_available(p_handle TEXT, p_exclude_user_id UUID DEFAULT NULL)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_exists BOOLEAN;
+BEGIN
+    SELECT EXISTS (
+        SELECT 1 FROM public.profiles 
+        WHERE LOWER(handle) = LOWER(TRIM(p_handle))
+        AND (p_exclude_user_id IS NULL OR id <> p_exclude_user_id)
+    ) INTO v_exists;
+    RETURN NOT v_exists;
+END;
+$$;
+
+-- 4.2 Deputy Active Check
+CREATE OR REPLACE FUNCTION public.is_deputy_active(p_team_id UUID, p_user_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+    v_active BOOLEAN;
+BEGIN
+    SELECT EXISTS (
+        SELECT 1 FROM public.teams
+        WHERE id = p_team_id
+        AND deputy_id = p_user_id
+        AND (deputy_active_from IS NULL OR NOW() >= deputy_active_from)
+        AND (deputy_active_until IS NULL OR NOW() <= deputy_active_until)
+    ) INTO v_active;
+    RETURN v_active;
+END;
+$$;
+
+-- 4.3 Check if user can manage task (Leader or Active Deputy)
+CREATE OR REPLACE FUNCTION public.can_manage_team_tasks(p_team_id UUID, p_user_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+    v_can BOOLEAN;
+BEGIN
+    SELECT EXISTS (
+        SELECT 1 FROM public.teams
+        WHERE id = p_team_id
+        AND (leader_id = p_user_id OR (deputy_id = p_user_id AND (deputy_active_from IS NULL OR NOW() >= deputy_active_from) AND (deputy_active_until IS NULL OR NOW() <= deputy_active_until)))
+    ) INTO v_can;
+    RETURN v_can;
+END;
+$$;
+
+-- 4.4 Get User's Active Party ID
+CREATE OR REPLACE FUNCTION public.get_auth_user_party_id()
+RETURNS UUID
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT party_id FROM public.profiles WHERE id = auth.uid();
+$$;
+
+-- 4.5 PUBLIC PROFILE RPC (STRICT SAME-PARTY ISOLATION & DPDP COMPLIANCE)
+CREATE OR REPLACE FUNCTION public.get_public_profile(p_handle TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_viewer_id UUID := auth.uid();
+    v_viewer_party_id UUID;
+    v_target RECORD;
+    v_is_own_leader BOOLEAN := FALSE;
+    v_team_size_count INTEGER := 0;
+    v_total_assigned INTEGER := 0;
+    v_total_completed INTEGER := 0;
+    v_completion_pct NUMERIC := 0;
+    v_weekly_completed INTEGER := 0;
+    v_monthly_completed INTEGER := 0;
+    v_total_points INTEGER := 0;
+    v_badges JSONB;
+BEGIN
+    -- Get viewer party
+    SELECT party_id INTO v_viewer_party_id FROM public.profiles WHERE id = v_viewer_id;
+    IF v_viewer_party_id IS NULL THEN
+        RETURN jsonb_build_object('error', 'not_found');
+    END IF;
+
+    -- Look up target profile
+    SELECT p.*, pt.name_en AS party_name_en, pt.name_ta AS party_name_ta, pt.code AS party_code
+    INTO v_target
+    FROM public.profiles p
+    JOIN public.parties pt ON pt.id = p.party_id
+    WHERE LOWER(p.handle) = LOWER(TRIM(p_handle))
+    AND p.deleted_at IS NULL;
+
+    IF v_target.id IS NULL THEN
+        RETURN jsonb_build_object('error', 'not_found');
+    END IF;
+
+    -- STRICT RULE: Cross-party access blocked. Return not_found.
+    IF v_target.party_id <> v_viewer_party_id THEN
+        RETURN jsonb_build_object('error', 'not_found');
+    END IF;
+
+    -- STRICT RULE: Target must have show_public_profile enabled, UNLESS viewer is viewing their own profile
+    IF NOT v_target.show_public_profile AND v_viewer_id <> v_target.id THEN
+        RETURN jsonb_build_object('error', 'not_found');
+    END IF;
+
+    -- Check if viewer is the target's team leader
+    SELECT EXISTS (
+        SELECT 1 FROM public.team_members tm
+        JOIN public.teams t ON t.id = tm.team_id
+        WHERE tm.member_id = v_target.id AND t.leader_id = v_viewer_id
+    ) INTO v_is_own_leader;
+
+    -- Log profile view for privacy audit (if viewer is not self)
+    IF v_viewer_id <> v_target.id THEN
+        INSERT INTO public.profile_view_logs (viewer_id, viewed_profile_id, party_id)
+        VALUES (v_viewer_id, v_target.id, v_viewer_party_id);
+    END IF;
+
+    -- If target is Leader, calculate team size as COUNT ONLY (never member list)
+    IF v_target.role = 'leader' THEN
+        SELECT COUNT(*) INTO v_team_size_count
+        FROM public.team_members tm
+        JOIN public.teams t ON t.id = tm.team_id
+        WHERE t.leader_id = v_target.id AND tm.status = 'active';
+    END IF;
+
+    -- Calculate Achievements Server-Side
+    SELECT COUNT(*) INTO v_total_assigned 
+    FROM public.task_assignments ta
+    JOIN public.tasks t ON t.id = ta.task_id
+    WHERE ta.member_id = v_target.id AND t.deleted_at IS NULL;
+
+    SELECT COUNT(DISTINCT ts.task_id) INTO v_total_completed
+    FROM public.task_submissions ts
+    JOIN public.tasks t ON t.id = ts.task_id
+    WHERE ts.member_id = v_target.id AND ts.status = 'approved' AND t.deleted_at IS NULL;
+
+    IF v_total_assigned > 0 THEN
+        v_completion_pct := ROUND((v_total_completed::NUMERIC / v_total_assigned::NUMERIC) * 100, 1);
+    ELSE
+        v_completion_pct := 0;
+    END IF;
+
+    SELECT COUNT(DISTINCT ts.task_id) INTO v_weekly_completed
+    FROM public.task_submissions ts
+    WHERE ts.member_id = v_target.id AND ts.status = 'approved'
+    AND ts.submitted_at >= NOW() - INTERVAL '7 days';
+
+    SELECT COUNT(DISTINCT ts.task_id) INTO v_monthly_completed
+    FROM public.task_submissions ts
+    WHERE ts.member_id = v_target.id AND ts.status = 'approved'
+    AND ts.submitted_at >= NOW() - INTERVAL '30 days';
+
+    SELECT COALESCE(SUM(points), 0) INTO v_total_points
+    FROM public.points_ledger
+    WHERE user_id = v_target.id;
+
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+        'code', b.code,
+        'name_en', b.name_en,
+        'name_ta', b.name_ta,
+        'icon', b.icon_name,
+        'earned_at', ub.earned_at
+    )), '[]'::jsonb) INTO v_badges
+    FROM public.user_badges ub
+    JOIN public.badges b ON b.id = ub.badge_id
+    WHERE ub.user_id = v_target.id;
+
+    -- Construct Sanitized Object
+    -- Private fields (phone, address, social_links) ONLY returned if viewer is own leader or self
+    RETURN jsonb_build_object(
+        'id', v_target.id,
+        'handle', v_target.handle,
+        'full_name', v_target.full_name,
+        'photo_url', v_target.photo_url,
+        'role', v_target.role,
+        'party_id', v_target.party_id,
+        'party_name_en', v_target.party_name_en,
+        'party_name_ta', v_target.party_name_ta,
+        'party_code', v_target.party_code,
+        'party_position', v_target.party_position,
+        'district', v_target.district,
+        'constituency', v_target.constituency,
+        'ward', v_target.ward,
+        'is_verified', v_target.is_verified, -- Shows "Verified" vs "Self-declared"
+        'member_since', v_target.created_at,
+        'team_size', CASE WHEN v_target.role = 'leader' THEN v_team_size_count ELSE NULL END,
+        'achievements', jsonb_build_object(
+            'tasks_assigned', v_total_assigned,
+            'tasks_completed', v_total_completed,
+            'completion_pct', v_completion_pct,
+            'weekly_completed', v_weekly_completed,
+            'monthly_completed', v_monthly_completed,
+            'points', v_total_points,
+            'badges', v_badges
+        ),
+        -- Sensitive fields strictly conditioned
+        'phone', CASE WHEN (v_is_own_leader OR v_viewer_id = v_target.id) THEN v_target.phone ELSE NULL END,
+        'address', CASE WHEN (v_is_own_leader OR v_viewer_id = v_target.id) THEN v_target.address ELSE NULL END,
+        'social_links', CASE WHEN (v_is_own_leader OR v_viewer_id = v_target.id) THEN v_target.social_links ELSE '{}'::jsonb END
+    );
+END;
+$$;
+
+-- 4.6 Regenerate Team Code Function (Old stops working immediately)
+CREATE OR REPLACE FUNCTION public.regenerate_team_code(p_team_id UUID)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_new_code TEXT;
+    v_is_leader BOOLEAN;
+BEGIN
+    SELECT EXISTS (
+        SELECT 1 FROM public.teams
+        WHERE id = p_team_id AND leader_id = auth.uid()
+    ) INTO v_is_leader;
+
+    IF NOT v_is_leader THEN
+        RAISE EXCEPTION 'Only team leader can regenerate team code';
+    END IF;
+
+    -- Generate fresh 6-character alphanumeric code
+    v_new_code := UPPER(SUBSTRING(MD5(RANDOM()::TEXT || CLOCK_TIMESTAMP()::TEXT) FROM 1 FOR 6));
+
+    UPDATE public.teams
+    SET team_code = v_new_code, updated_at = NOW()
+    WHERE id = p_team_id;
+
+    -- Audit log
+    INSERT INTO public.audit_logs (party_id, team_id, actor_id, action, target_type, target_id, details)
+    VALUES (
+        (SELECT party_id FROM public.teams WHERE id = p_team_id),
+        p_team_id,
+        auth.uid(),
+        'team_code_regenerate',
+        'team',
+        p_team_id,
+        jsonb_build_object('new_code', v_new_code)
+    );
+
+    RETURN v_new_code;
+END;
+$$;
+
+-- 4.7 Soft Delete and 30-Day Restore
+CREATE OR REPLACE FUNCTION public.soft_delete_account()
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+    UPDATE public.profiles
+    SET deleted_at = NOW(), status = 'removed'
+    WHERE id = auth.uid();
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.restore_deleted_account()
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+    UPDATE public.profiles
+    SET deleted_at = NULL, status = 'active'
+    WHERE id = auth.uid()
+    AND deleted_at >= NOW() - INTERVAL '30 days';
+END;
+$$;
+
+-- ==============================================================================
+-- 5. ROW LEVEL SECURITY (RLS) POLICIES
+-- ==============================================================================
+
+ALTER TABLE public.parties ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.teams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.team_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.team_groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.team_invites_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.task_assignments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.task_submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profile_edit_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.announcements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.announcement_reads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.event_rsvps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.device_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_blocks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_badges ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.points_ledger ENABLE ROW LEVEL SECURITY;
+
+-- 5.1 Parties RLS
+CREATE POLICY "Parties are viewable by all authenticated users"
+ON public.parties FOR SELECT TO authenticated
+USING (true);
+
+-- 5.2 Profiles RLS
+CREATE POLICY "Users can view own profile or same-party profiles"
+ON public.profiles FOR SELECT TO authenticated
+USING (
+    id = auth.uid() 
+    OR (party_id = public.get_auth_user_party_id() AND deleted_at IS NULL)
+);
+
+CREATE POLICY "Users can insert own profile upon signup"
+ON public.profiles FOR INSERT TO authenticated
+WITH CHECK (id = auth.uid());
+
+CREATE POLICY "Users can update own non-sensitive profile fields"
+ON public.profiles FOR UPDATE TO authenticated
+USING (id = auth.uid());
+
+-- 5.3 Teams RLS
+CREATE POLICY "Users can view teams of their same party"
+ON public.teams FOR SELECT TO authenticated
+USING (party_id = public.get_auth_user_party_id() AND deleted_at IS NULL);
+
+CREATE POLICY "Leaders can create teams for their party"
+ON public.teams FOR INSERT TO authenticated
+WITH CHECK (
+    leader_id = auth.uid() 
+    AND party_id = public.get_auth_user_party_id()
+);
+
+CREATE POLICY "Leader or Deputy can update team"
+ON public.teams FOR UPDATE TO authenticated
+USING (
+    leader_id = auth.uid() 
+    OR public.is_deputy_active(id, auth.uid())
+);
+
+-- 5.4 Team Members RLS
+CREATE POLICY "Members and leaders of same team can view membership"
+ON public.team_members FOR SELECT TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.teams t
+        WHERE t.id = team_members.team_id
+        AND t.party_id = public.get_auth_user_party_id()
+    )
+);
+
+CREATE POLICY "Team leader can manage team members"
+ON public.team_members FOR ALL TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.teams t
+        WHERE t.id = team_members.team_id
+        AND t.leader_id = auth.uid()
+    )
+);
+
+CREATE POLICY "Member can leave team"
+ON public.team_members FOR DELETE TO authenticated
+USING (member_id = auth.uid());
+
+-- 5.5 Tasks RLS
+CREATE POLICY "Users can view tasks assigned to them or tasks in their team if leader/deputy"
+ON public.tasks FOR SELECT TO authenticated
+USING (
+    deleted_at IS NULL AND (
+        public.can_manage_team_tasks(team_id, auth.uid())
+        OR EXISTS (
+            SELECT 1 FROM public.task_assignments ta
+            WHERE ta.task_id = tasks.id AND ta.member_id = auth.uid()
+        )
+    )
+);
+
+CREATE POLICY "Leader or Deputy can insert tasks"
+ON public.tasks FOR INSERT TO authenticated
+WITH CHECK (public.can_manage_team_tasks(team_id, auth.uid()));
+
+CREATE POLICY "Leader or Deputy can update tasks"
+ON public.tasks FOR UPDATE TO authenticated
+USING (public.can_manage_team_tasks(team_id, auth.uid()));
+
+CREATE POLICY "Leader can delete tasks"
+ON public.tasks FOR DELETE TO authenticated
+USING (
+    EXISTS (SELECT 1 FROM public.teams t WHERE t.id = tasks.team_id AND t.leader_id = auth.uid())
+);
+
+-- 5.6 Task Assignments RLS
+CREATE POLICY "Users can view assignments for their team"
+ON public.task_assignments FOR SELECT TO authenticated
+USING (
+    member_id = auth.uid() OR EXISTS (
+        SELECT 1 FROM public.tasks t
+        WHERE t.id = task_assignments.task_id
+        AND public.can_manage_team_tasks(t.team_id, auth.uid())
+    )
+);
+
+CREATE POLICY "Leader or Deputy can assign tasks"
+ON public.task_assignments FOR ALL TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.tasks t
+        WHERE t.id = task_assignments.task_id
+        AND public.can_manage_team_tasks(t.team_id, auth.uid())
+    )
+);
+
+-- 5.7 Task Submissions RLS
+CREATE POLICY "Members can view own submissions; leaders/deputies can view team submissions"
+ON public.task_submissions FOR SELECT TO authenticated
+USING (
+    member_id = auth.uid() OR EXISTS (
+        SELECT 1 FROM public.tasks t
+        WHERE t.id = task_submissions.task_id
+        AND public.can_manage_team_tasks(t.team_id, auth.uid())
+    )
+);
+
+CREATE POLICY "Assigned members can submit their tasks"
+ON public.task_submissions FOR INSERT TO authenticated
+WITH CHECK (
+    member_id = auth.uid() AND EXISTS (
+        SELECT 1 FROM public.task_assignments ta
+        WHERE ta.task_id = task_submissions.task_id AND ta.member_id = auth.uid()
+    )
+);
+
+CREATE POLICY "Members can edit pending submissions; leaders/deputies can approve/reject"
+ON public.task_submissions FOR UPDATE TO authenticated
+USING (
+    (member_id = auth.uid() AND status IN ('pending', 'rejected', 'pending_reapproval'))
+    OR EXISTS (
+        SELECT 1 FROM public.tasks t
+        WHERE t.id = task_submissions.task_id
+        AND public.can_manage_team_tasks(t.team_id, auth.uid())
+    )
+);
+
+-- 5.8 Device Tokens RLS
+CREATE POLICY "Users can manage their own device tokens"
+ON public.device_tokens FOR ALL TO authenticated
+USING (user_id = auth.uid())
+WITH CHECK (user_id = auth.uid());
+
+-- 5.9 Audit Logs RLS
+CREATE POLICY "Leaders can view audit logs for their team"
+ON public.audit_logs FOR SELECT TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.teams t
+        WHERE t.id = audit_logs.team_id AND t.leader_id = auth.uid()
+    )
+);
+
+-- ==============================================================================
+-- 6. TRIGGERS & BUSINESS LOGIC
+-- ==============================================================================
+
+-- 6.1 Enforce One Email = One Party Server-Side Permanently
+CREATE OR REPLACE FUNCTION public.check_user_party_permanence()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF OLD.party_id IS NOT NULL AND OLD.party_id <> NEW.party_id THEN
+        RAISE EXCEPTION 'Party switching is strictly prohibited. One account belongs permanently to one party.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_user_party_permanence ON public.profiles;
+CREATE TRIGGER trg_user_party_permanence
+BEFORE UPDATE OF party_id ON public.profiles
+FOR EACH ROW
+EXECUTE FUNCTION public.check_user_party_permanence();
+
+-- 6.2 Points Calculation and Badge Trigger upon Task Approval
+CREATE OR REPLACE FUNCTION public.handle_task_approval()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_deadline TIMESTAMPTZ;
+    v_is_on_time BOOLEAN;
+    v_points INTEGER := 10; -- Standard approval points
+    v_approved_count INTEGER;
+BEGIN
+    IF NEW.status = 'approved' AND (OLD.status IS NULL OR OLD.status <> 'approved') THEN
+        -- Check if submitted on time
+        SELECT deadline INTO v_deadline FROM public.tasks WHERE id = NEW.task_id;
+        v_is_on_time := (NEW.submitted_at <= v_deadline);
+        NEW.is_on_time := v_is_on_time;
+
+        IF v_is_on_time THEN
+            v_points := v_points + 5; -- +5 Bonus for on-time submission
+        END IF;
+
+        NEW.points_awarded := v_points;
+
+        -- Record points in ledger
+        INSERT INTO public.points_ledger (user_id, points, reason, task_id)
+        VALUES (NEW.member_id, v_points, CASE WHEN v_is_on_time THEN 'Approved task on time' ELSE 'Approved task' END, NEW.task_id);
+
+        -- Check for badges
+        SELECT COUNT(DISTINCT task_id) INTO v_approved_count
+        FROM public.task_submissions
+        WHERE member_id = NEW.member_id AND status = 'approved';
+
+        -- First post badge
+        IF v_approved_count = 1 THEN
+            INSERT INTO public.user_badges (user_id, badge_id)
+            SELECT NEW.member_id, id FROM public.badges WHERE code = 'FIRST_POST'
+            ON CONFLICT DO NOTHING;
+        END IF;
+
+        -- 10 Approved badge
+        IF v_approved_count >= 10 THEN
+            INSERT INTO public.user_badges (user_id, badge_id)
+            SELECT NEW.member_id, id FROM public.badges WHERE code = '10_APPROVED'
+            ON CONFLICT DO NOTHING;
+        END IF;
+
+        -- 50 Approved badge
+        IF v_approved_count >= 50 THEN
+            INSERT INTO public.user_badges (user_id, badge_id)
+            SELECT NEW.member_id, id FROM public.badges WHERE code = '50_APPROVED'
+            ON CONFLICT DO NOTHING;
+        END IF;
+
+        -- 100 Approved badge
+        IF v_approved_count >= 100 THEN
+            INSERT INTO public.user_badges (user_id, badge_id)
+            SELECT NEW.member_id, id FROM public.badges WHERE code = '100_APPROVED'
+            ON CONFLICT DO NOTHING;
+        END IF;
+
+        -- Update task assignment completion
+        UPDATE public.task_assignments
+        SET is_completed = TRUE
+        WHERE task_id = NEW.task_id AND member_id = NEW.member_id;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_task_approval ON public.task_submissions;
+CREATE TRIGGER trg_task_approval
+BEFORE UPDATE OF status ON public.task_submissions
+FOR EACH ROW
+EXECUTE FUNCTION public.handle_task_approval();
+-- ==============================================================================
+-- 20261129000002_cron_and_rpcs.sql
+-- Advanced Dashboard RPCs, Deputy Action Logging, Rate Limiting & Reminders
+-- ==============================================================================
+
+-- 1. LEADER DASHBOARD STATS RPC
+CREATE OR REPLACE FUNCTION public.get_leader_dashboard_stats(p_team_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_leader_id UUID := auth.uid();
+    v_is_authorized BOOLEAN;
+    v_total_tasks INTEGER := 0;
+    v_total_members INTEGER := 0;
+    v_active_members INTEGER := 0;
+    v_inactive_members INTEGER := 0;
+    v_pending_submissions INTEGER := 0;
+    v_approved_submissions INTEGER := 0;
+    v_task_list JSONB;
+    v_member_stats JSONB;
+    v_inactive_alert_list JSONB;
+BEGIN
+    -- Verify authority: leader or deputy
+    SELECT (leader_id = v_leader_id OR public.is_deputy_active(p_team_id, v_leader_id))
+    INTO v_is_authorized
+    FROM public.teams
+    WHERE id = p_team_id;
+
+    IF NOT COALESCE(v_is_authorized, FALSE) THEN
+        RAISE EXCEPTION 'Unauthorized to view team dashboard stats';
+    END IF;
+
+    -- Member counts
+    SELECT COUNT(*) INTO v_total_members FROM public.team_members WHERE team_id = p_team_id AND status = 'active';
+    
+    -- Submissions counts
+    SELECT COUNT(*) INTO v_pending_submissions
+    FROM public.task_submissions ts
+    JOIN public.tasks t ON t.id = ts.task_id
+    WHERE t.team_id = p_team_id AND ts.status = 'pending' AND t.deleted_at IS NULL;
+
+    SELECT COUNT(*) INTO v_approved_submissions
+    FROM public.task_submissions ts
+    JOIN public.tasks t ON t.id = ts.task_id
+    WHERE t.team_id = p_team_id AND ts.status = 'approved' AND t.deleted_at IS NULL;
+
+    -- Per-Task breakdown (assigned, done, pending, tap to open links)
+    SELECT COALESCE(jsonb_agg(task_row), '[]'::jsonb) INTO v_task_list
+    FROM (
+        SELECT 
+            t.id,
+            t.task_number,
+            t.title,
+            t.event_name,
+            t.deadline,
+            t.platforms,
+            t.created_at,
+            (SELECT COUNT(*) FROM public.task_assignments ta WHERE ta.task_id = t.id) AS assigned_count,
+            (SELECT COUNT(DISTINCT ts.member_id) FROM public.task_submissions ts WHERE ts.task_id = t.id AND ts.status = 'approved') AS done_count,
+            (
+                SELECT COUNT(*) FROM public.task_assignments ta 
+                WHERE ta.task_id = t.id 
+                AND ta.member_id NOT IN (
+                    SELECT member_id FROM public.task_submissions WHERE task_id = t.id AND status = 'approved'
+                )
+            ) AS pending_count
+        FROM public.tasks t
+        WHERE t.team_id = p_team_id AND t.deleted_at IS NULL AND t.is_template = FALSE
+        ORDER BY t.created_at DESC
+        LIMIT 30
+    ) task_row;
+
+    -- Per-Member performance breakdown (weekly and monthly completed/assigned %)
+    -- Unassigned tasks NEVER count against anyone!
+    SELECT COALESCE(jsonb_agg(mem_row), '[]'::jsonb) INTO v_member_stats
+    FROM (
+        SELECT 
+            p.id,
+            p.full_name,
+            p.handle,
+            p.photo_url,
+            p.party_position,
+            p.ward,
+            tm.status AS member_status,
+            -- Weekly (Last 7 Days)
+            COALESCE((
+                SELECT COUNT(*) FROM public.task_assignments ta
+                JOIN public.tasks t ON t.id = ta.task_id
+                WHERE ta.member_id = p.id AND t.team_id = p_team_id AND t.created_at >= NOW() - INTERVAL '7 days'
+            ), 0) AS weekly_assigned,
+            COALESCE((
+                SELECT COUNT(DISTINCT ts.task_id) FROM public.task_submissions ts
+                JOIN public.tasks t ON t.id = ts.task_id
+                WHERE ts.member_id = p.id AND t.team_id = p_team_id AND ts.status = 'approved' AND ts.submitted_at >= NOW() - INTERVAL '7 days'
+            ), 0) AS weekly_completed,
+            -- Monthly (Last 30 Days)
+            COALESCE((
+                SELECT COUNT(*) FROM public.task_assignments ta
+                JOIN public.tasks t ON t.id = ta.task_id
+                WHERE ta.member_id = p.id AND t.team_id = p_team_id AND t.created_at >= NOW() - INTERVAL '30 days'
+            ), 0) AS monthly_assigned,
+            COALESCE((
+                SELECT COUNT(DISTINCT ts.task_id) FROM public.task_submissions ts
+                JOIN public.tasks t ON t.id = ts.task_id
+                WHERE ts.member_id = p.id AND t.team_id = p_team_id AND ts.status = 'approved' AND ts.submitted_at >= NOW() - INTERVAL '30 days'
+            ), 0) AS monthly_completed,
+            -- Last activity date
+            (
+                SELECT MAX(submitted_at) FROM public.task_submissions ts
+                JOIN public.tasks t ON t.id = ts.task_id
+                WHERE ts.member_id = p.id AND t.team_id = p_team_id
+            ) AS last_active_at
+        FROM public.team_members tm
+        JOIN public.profiles p ON p.id = tm.member_id
+        WHERE tm.team_id = p_team_id AND p.deleted_at IS NULL
+        ORDER BY p.full_name ASC
+    ) mem_row;
+
+    -- Inactive alert: Members with no task submission in 2 weeks (Leader only)
+    SELECT COALESCE(jsonb_agg(inact_row), '[]'::jsonb) INTO v_inactive_alert_list
+    FROM (
+        SELECT 
+            p.id,
+            p.full_name,
+            p.handle,
+            p.photo_url,
+            p.party_position,
+            COALESCE(MAX(ts.submitted_at), tm.joined_at) AS last_interaction
+        FROM public.team_members tm
+        JOIN public.profiles p ON p.id = tm.member_id
+        LEFT JOIN public.task_submissions ts ON ts.member_id = p.id
+        WHERE tm.team_id = p_team_id AND tm.status = 'active'
+        GROUP BY p.id, p.full_name, p.handle, p.photo_url, p.party_position, tm.joined_at
+        HAVING COALESCE(MAX(ts.submitted_at), tm.joined_at) < NOW() - INTERVAL '14 days'
+    ) inact_row;
+
+    RETURN jsonb_build_object(
+        'total_members', v_total_members,
+        'pending_submissions', v_pending_submissions,
+        'approved_submissions', v_approved_submissions,
+        'tasks', v_task_list,
+        'members', v_member_stats,
+        'inactive_alerts', v_inactive_alert_list
+    );
+END;
+$$;
+
+-- 2. MEMBER VIEW RPC: Home statistics and pending tasks
+CREATE OR REPLACE FUNCTION public.get_member_home_data()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_pending_tasks JSONB;
+    v_weekly_assigned INTEGER := 0;
+    v_weekly_completed INTEGER := 0;
+    v_streak_days INTEGER := 0;
+    v_total_points INTEGER := 0;
+    v_recent_badges JSONB;
+    v_rejections JSONB;
+BEGIN
+    -- Pending tasks assigned to this user that have not been approved
+    SELECT COALESCE(jsonb_agg(p_task), '[]'::jsonb) INTO v_pending_tasks
+    FROM (
+        SELECT 
+            t.id,
+            t.task_number,
+            t.title,
+            t.event_name,
+            t.deadline,
+            t.platforms,
+            t.notes,
+            COALESCE(
+                (SELECT status FROM public.task_submissions ts WHERE ts.task_id = t.id AND ts.member_id = v_user_id LIMIT 1),
+                'not_submitted'
+            ) AS submission_status
+        FROM public.task_assignments ta
+        JOIN public.tasks t ON t.id = ta.task_id
+        WHERE ta.member_id = v_user_id 
+        AND t.deleted_at IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM public.task_submissions ts
+            WHERE ts.task_id = t.id AND ts.member_id = v_user_id AND ts.status = 'approved'
+        )
+        ORDER BY t.deadline ASC
+    ) p_task;
+
+    -- Weekly progress
+    SELECT COUNT(*) INTO v_weekly_assigned
+    FROM public.task_assignments ta
+    JOIN public.tasks t ON t.id = ta.task_id
+    WHERE ta.member_id = v_user_id AND t.created_at >= NOW() - INTERVAL '7 days';
+
+    SELECT COUNT(DISTINCT ts.task_id) INTO v_weekly_completed
+    FROM public.task_submissions ts
+    WHERE ts.member_id = v_user_id AND ts.status = 'approved' AND ts.submitted_at >= NOW() - INTERVAL '7 days';
+
+    -- Points
+    SELECT COALESCE(SUM(points), 0) INTO v_total_points
+    FROM public.points_ledger
+    WHERE user_id = v_user_id;
+
+    -- Badges
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+        'code', b.code,
+        'name_en', b.name_en,
+        'name_ta', b.name_ta,
+        'icon', b.icon_name,
+        'earned_at', ub.earned_at
+    )), '[]'::jsonb) INTO v_recent_badges
+    FROM public.user_badges ub
+    JOIN public.badges b ON b.id = ub.badge_id
+    WHERE ub.user_id = v_user_id
+    ORDER BY ub.earned_at DESC;
+
+    -- Rejections with reason
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+        'task_id', ts.task_id,
+        'task_title', t.title,
+        'platform', ts.platform,
+        'rejection_reason', ts.rejection_reason,
+        'reviewed_at', ts.reviewed_at
+    )), '[]'::jsonb) INTO v_rejections
+    FROM public.task_submissions ts
+    JOIN public.tasks t ON t.id = ts.task_id
+    WHERE ts.member_id = v_user_id AND ts.status = 'rejected'
+    ORDER BY ts.reviewed_at DESC
+    LIMIT 5;
+
+    RETURN jsonb_build_object(
+        'pending_tasks', v_pending_tasks,
+        'weekly_assigned', v_weekly_assigned,
+        'weekly_completed', v_weekly_completed,
+        'total_points', v_total_points,
+        'badges', v_recent_badges,
+        'rejections', v_rejections
+    );
+END;
+$$;
+
+-- 3. BULK APPROVE TASKS RPC (Leader or Deputy)
+CREATE OR REPLACE FUNCTION public.bulk_approve_submissions(p_submission_ids UUID[])
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_reviewer_id UUID := auth.uid();
+    v_count INTEGER := 0;
+    v_sub RECORD;
+BEGIN
+    FOR v_sub IN 
+        SELECT ts.id, ts.task_id, t.team_id
+        FROM public.task_submissions ts
+        JOIN public.tasks t ON t.id = ts.task_id
+        WHERE ts.id = ANY(p_submission_ids) AND ts.status = 'pending'
+    LOOP
+        -- Check authority per submission
+        IF public.can_manage_team_tasks(v_sub.team_id, v_reviewer_id) THEN
+            UPDATE public.task_submissions
+            SET status = 'approved',
+                reviewed_by = v_reviewer_id,
+                reviewed_at = NOW()
+            WHERE id = v_sub.id;
+            
+            v_count := v_count + 1;
+        END IF;
+    END LOOP;
+
+    RETURN v_count;
+END;
+$$;
+
+-- 4. PROFILE EDIT REQUEST RPC (Sensitive fields require leader approval)
+CREATE OR REPLACE FUNCTION public.submit_profile_edit_request(
+    p_team_id UUID,
+    p_changes JSONB
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_req_id UUID;
+    v_new_handle TEXT;
+BEGIN
+    -- If handle is being requested, check global uniqueness first
+    IF p_changes ? 'handle' THEN
+        v_new_handle := p_changes->>'handle';
+        IF NOT public.check_handle_available(v_new_handle, v_user_id) THEN
+            RAISE EXCEPTION 'Handle @% is already taken', v_new_handle;
+        END IF;
+    END IF;
+
+    INSERT INTO public.profile_edit_requests (user_id, team_id, requested_changes, status)
+    VALUES (v_user_id, p_team_id, p_changes, 'pending')
+    RETURNING id INTO v_req_id;
+
+    RETURN v_req_id;
+END;
+$$;
+
+-- 5. APPROVE/REJECT PROFILE EDIT REQUEST (Leader Only)
+CREATE OR REPLACE FUNCTION public.review_profile_edit_request(
+    p_request_id UUID,
+    p_status edit_request_status,
+    p_rejection_reason TEXT DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_leader_id UUID := auth.uid();
+    v_req RECORD;
+    v_changes JSONB;
+BEGIN
+    SELECT * INTO v_req FROM public.profile_edit_requests WHERE id = p_request_id;
+    IF v_req.id IS NULL THEN
+        RAISE EXCEPTION 'Request not found';
+    END IF;
+
+    -- Verify user is team leader
+    IF NOT EXISTS (SELECT 1 FROM public.teams WHERE id = v_req.team_id AND leader_id = v_leader_id) THEN
+        RAISE EXCEPTION 'Only the team leader can review sensitive profile edits';
+    END IF;
+
+    IF p_status = 'approved' THEN
+        v_changes := v_req.requested_changes;
+        UPDATE public.profiles
+        SET 
+            handle = COALESCE(v_changes->>'handle', handle),
+            district = COALESCE(v_changes->>'district', district),
+            constituency = COALESCE(v_changes->>'constituency', constituency),
+            ward = COALESCE(v_changes->>'ward', ward),
+            party_position = COALESCE(v_changes->>'party_position', party_position),
+            updated_at = NOW()
+        WHERE id = v_req.user_id;
+
+        UPDATE public.profile_edit_requests
+        SET status = 'approved', reviewer_id = v_leader_id, reviewed_at = NOW()
+        WHERE id = p_request_id;
+    ELSE
+        UPDATE public.profile_edit_requests
+        SET status = 'rejected', rejection_reason = p_rejection_reason, reviewer_id = v_leader_id, reviewed_at = NOW()
+        WHERE id = p_request_id;
+    END IF;
+END;
+$$;
+
+-- 6. AUDIT LOGGING FOR DEPUTY ACTIONS
+CREATE OR REPLACE FUNCTION public.log_deputy_action(
+    p_team_id UUID,
+    p_action TEXT,
+    p_target_type TEXT,
+    p_target_id UUID,
+    p_details JSONB DEFAULT '{}'::jsonb
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_actor_id UUID := auth.uid();
+    v_party_id UUID;
+BEGIN
+    SELECT party_id INTO v_party_id FROM public.teams WHERE id = p_team_id;
+    INSERT INTO public.audit_logs (party_id, team_id, actor_id, action, target_type, target_id, details)
+    VALUES (v_party_id, p_team_id, v_actor_id, p_action, p_target_type, p_target_id, p_details);
+END;
+$$;
+
+
+-- ==============================================================================
+-- 20261204000001_team_invites_rpcs.sql
+-- Fixes Team Creation, Handle/Team-Code Invites & Join Requests, RLS & RPCs
+-- ==============================================================================
+
+-- 1. RLS Policies for public.team_invites_requests (RLS was enabled with 0 policies)
+DROP POLICY IF EXISTS "Users can view their own team invites and requests" ON public.team_invites_requests;
+CREATE POLICY "Users can view their own team invites and requests"
+ON public.team_invites_requests FOR SELECT TO authenticated
+USING (sender_id = auth.uid() OR recipient_id = auth.uid());
+
+DROP POLICY IF EXISTS "Users can insert team invites or join requests as sender" ON public.team_invites_requests;
+CREATE POLICY "Users can insert team invites or join requests as sender"
+ON public.team_invites_requests FOR INSERT TO authenticated
+WITH CHECK (sender_id = auth.uid());
+
+DROP POLICY IF EXISTS "Recipients and senders can update invite/request status" ON public.team_invites_requests;
+CREATE POLICY "Recipients and senders can update invite/request status"
+ON public.team_invites_requests FOR UPDATE TO authenticated
+USING (recipient_id = auth.uid() OR sender_id = auth.uid());
+
+-- Also allow leaders to insert team_members & audit logs via SECURITY DEFINER RPCs
+-- and fix get_leader_dashboard_stats to exclude 'removed' members
+CREATE OR REPLACE FUNCTION public.get_leader_dashboard_stats(p_team_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_leader_id UUID := auth.uid();
+    v_is_authorized BOOLEAN;
+    v_total_members INTEGER := 0;
+    v_pending_submissions INTEGER := 0;
+    v_approved_submissions INTEGER := 0;
+    v_task_list JSONB;
+    v_member_stats JSONB;
+    v_inactive_alert_list JSONB;
+BEGIN
+    -- Verify authority: leader or deputy
+    SELECT (leader_id = v_leader_id OR public.is_deputy_active(p_team_id, v_leader_id))
+    INTO v_is_authorized
+    FROM public.teams
+    WHERE id = p_team_id AND deleted_at IS NULL;
+
+    IF NOT COALESCE(v_is_authorized, FALSE) THEN
+        RAISE EXCEPTION 'Unauthorized to view team dashboard stats';
+    END IF;
+
+    -- Member counts
+    SELECT COUNT(*) INTO v_total_members FROM public.team_members WHERE team_id = p_team_id AND status = 'active';
+    
+    -- Submissions counts
+    SELECT COUNT(*) INTO v_pending_submissions
+    FROM public.task_submissions ts
+    JOIN public.tasks t ON t.id = ts.task_id
+    WHERE t.team_id = p_team_id AND ts.status = 'pending' AND t.deleted_at IS NULL;
+
+    SELECT COUNT(*) INTO v_approved_submissions
+    FROM public.task_submissions ts
+    JOIN public.tasks t ON t.id = ts.task_id
+    WHERE t.team_id = p_team_id AND ts.status = 'approved' AND t.deleted_at IS NULL;
+
+    -- Per-Task breakdown
+    SELECT COALESCE(jsonb_agg(task_row), '[]'::jsonb) INTO v_task_list
+    FROM (
+        SELECT 
+            t.id,
+            t.task_number,
+            t.title,
+            t.event_name,
+            t.deadline,
+            t.platforms,
+            t.created_at,
+            (SELECT COUNT(*) FROM public.task_assignments ta WHERE ta.task_id = t.id) AS assigned_count,
+            (SELECT COUNT(DISTINCT ts.member_id) FROM public.task_submissions ts WHERE ts.task_id = t.id AND ts.status = 'approved') AS done_count,
+            (
+                SELECT COUNT(*) FROM public.task_assignments ta 
+                WHERE ta.task_id = t.id 
+                AND ta.member_id NOT IN (
+                    SELECT member_id FROM public.task_submissions WHERE task_id = t.id AND status = 'approved'
+                )
+            ) AS pending_count
+        FROM public.tasks t
+        WHERE t.team_id = p_team_id AND t.deleted_at IS NULL AND t.is_template = FALSE
+        ORDER BY t.created_at DESC
+        LIMIT 30
+    ) task_row;
+
+    -- Per-Member performance breakdown (excluding removed members)
+    SELECT COALESCE(jsonb_agg(mem_row), '[]'::jsonb) INTO v_member_stats
+    FROM (
+        SELECT 
+            p.id,
+            p.full_name,
+            p.handle,
+            p.photo_url,
+            p.party_position,
+            p.ward,
+            tm.status AS member_status,
+            COALESCE((
+                SELECT COUNT(*) FROM public.task_assignments ta
+                JOIN public.tasks t ON t.id = ta.task_id
+                WHERE ta.member_id = p.id AND t.team_id = p_team_id AND t.created_at >= NOW() - INTERVAL '7 days'
+            ), 0) AS weekly_assigned,
+            COALESCE((
+                SELECT COUNT(DISTINCT ts.task_id) FROM public.task_submissions ts
+                JOIN public.tasks t ON t.id = ts.task_id
+                WHERE ts.member_id = p.id AND t.team_id = p_team_id AND ts.status = 'approved' AND ts.submitted_at >= NOW() - INTERVAL '7 days'
+            ), 0) AS weekly_completed,
+            COALESCE((
+                SELECT COUNT(*) FROM public.task_assignments ta
+                JOIN public.tasks t ON t.id = ta.task_id
+                WHERE ta.member_id = p.id AND t.team_id = p_team_id AND t.created_at >= NOW() - INTERVAL '30 days'
+            ), 0) AS monthly_assigned,
+            COALESCE((
+                SELECT COUNT(DISTINCT ts.task_id) FROM public.task_submissions ts
+                JOIN public.tasks t ON t.id = ts.task_id
+                WHERE ts.member_id = p.id AND t.team_id = p_team_id AND ts.status = 'approved' AND ts.submitted_at >= NOW() - INTERVAL '30 days'
+            ), 0) AS monthly_completed,
+            (
+                SELECT MAX(submitted_at) FROM public.task_submissions ts
+                JOIN public.tasks t ON t.id = ts.task_id
+                WHERE ts.member_id = p.id AND t.team_id = p_team_id
+            ) AS last_active_at
+        FROM public.team_members tm
+        JOIN public.profiles p ON p.id = tm.member_id
+        WHERE tm.team_id = p_team_id AND tm.status <> 'removed' AND p.deleted_at IS NULL
+        ORDER BY p.full_name ASC
+    ) mem_row;
+
+    -- Inactive alert: Members with no task submission in 2 weeks
+    SELECT COALESCE(jsonb_agg(inact_row), '[]'::jsonb) INTO v_inactive_alert_list
+    FROM (
+        SELECT 
+            p.id,
+            p.full_name,
+            p.handle,
+            p.photo_url,
+            p.party_position,
+            COALESCE(MAX(ts.submitted_at), tm.joined_at) AS last_interaction
+        FROM public.team_members tm
+        JOIN public.profiles p ON p.id = tm.member_id
+        LEFT JOIN public.task_submissions ts ON ts.member_id = p.id
+        WHERE tm.team_id = p_team_id AND tm.status = 'active' AND p.deleted_at IS NULL
+        GROUP BY p.id, p.full_name, p.handle, p.photo_url, p.party_position, tm.joined_at
+        HAVING COALESCE(MAX(ts.submitted_at), tm.joined_at) < NOW() - INTERVAL '14 days'
+    ) inact_row;
+
+    RETURN jsonb_build_object(
+        'total_members', v_total_members,
+        'pending_submissions', v_pending_submissions,
+        'approved_submissions', v_approved_submissions,
+        'tasks', v_task_list,
+        'members', v_member_stats,
+        'inactive_alerts', v_inactive_alert_list
+    );
+END;
+$$;
+
+-- 2. Auto-create or fetch Leader's Team
+CREATE OR REPLACE FUNCTION public.ensure_leader_team()
+RETURNS public.teams
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_profile RECORD;
+    v_team public.teams;
+    v_code TEXT;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Not authenticated';
+    END IF;
+
+    -- Check if user already leads an active team
+    SELECT * INTO v_team
+    FROM public.teams
+    WHERE leader_id = v_user_id AND deleted_at IS NULL
+    ORDER BY created_at ASC
+    LIMIT 1;
+
+    IF v_team.id IS NOT NULL THEN
+        RETURN v_team;
+    END IF;
+
+    -- Check if user is an active deputy on a team
+    SELECT * INTO v_team
+    FROM public.teams
+    WHERE public.is_deputy_active(id, v_user_id) AND deleted_at IS NULL
+    LIMIT 1;
+
+    IF v_team.id IS NOT NULL THEN
+        RETURN v_team;
+    END IF;
+
+    -- Load profile
+    SELECT * INTO v_profile FROM public.profiles WHERE id = v_user_id AND deleted_at IS NULL;
+    IF v_profile.id IS NULL THEN
+        RAISE EXCEPTION 'Profile not found';
+    END IF;
+
+    IF v_profile.role <> 'leader' THEN
+        RAISE EXCEPTION 'Only leaders can create a team';
+    END IF;
+
+    -- Generate unique 6-character team code
+    LOOP
+        v_code := UPPER(SUBSTRING(MD5(RANDOM()::TEXT || CLOCK_TIMESTAMP()::TEXT) FROM 1 FOR 6));
+        EXIT WHEN NOT EXISTS (SELECT 1 FROM public.teams WHERE team_code = v_code);
+    END LOOP;
+
+    INSERT INTO public.teams (party_id, leader_id, team_name, team_code)
+    VALUES (
+        v_profile.party_id,
+        v_user_id,
+        COALESCE(NULLIF(TRIM(v_profile.full_name), ''), '@' || v_profile.handle) || ' அணி',
+        v_code
+    )
+    RETURNING * INTO v_team;
+
+    RETURN v_team;
+END;
+$$;
+
+-- 3. Leader/Deputy sends Invite by Target @handle (Same Party Only)
+CREATE OR REPLACE FUNCTION public.send_team_invite(
+    p_team_id UUID,
+    p_target_handle TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_sender_id UUID := auth.uid();
+    v_clean_handle TEXT := LOWER(TRIM(REPLACE(COALESCE(p_target_handle, ''), '@', '')));
+    v_team RECORD;
+    v_target RECORD;
+    v_req_id UUID;
+    v_recent_count INTEGER;
+BEGIN
+    IF v_clean_handle = '' THEN
+        RAISE EXCEPTION 'பயனர் ஹேண்டில் (@handle) உள்ளிடவும்.';
+    END IF;
+
+    SELECT * INTO v_team FROM public.teams WHERE id = p_team_id AND deleted_at IS NULL;
+    IF v_team.id IS NULL THEN
+        RAISE EXCEPTION 'அணி கிடைக்கவில்லை (Team not found).';
+    END IF;
+
+    IF NOT (v_team.leader_id = v_sender_id OR public.is_deputy_active(p_team_id, v_sender_id)) THEN
+        RAISE EXCEPTION 'அணித் தலைவர் அல்லது துணைத் தலைவர் மட்டுமே அழைப்பு அனுப்ப முடியும்.';
+    END IF;
+
+    -- Rate limit: max 20 invites per hour
+    SELECT COUNT(*) INTO v_recent_count
+    FROM public.team_invites_requests
+    WHERE sender_id = v_sender_id AND created_at >= NOW() - INTERVAL '1 hour';
+
+    IF v_recent_count >= 20 THEN
+        RAISE EXCEPTION 'அதிக அழைப்புகள் அனுப்பப்பட்டுவிட்டன. ஒரு மணி நேரம் கழித்து முயற்சிக்கவும்.';
+    END IF;
+
+    SELECT * INTO v_target
+    FROM public.profiles
+    WHERE LOWER(handle) = v_clean_handle AND deleted_at IS NULL;
+
+    IF v_target.id IS NULL THEN
+        RAISE EXCEPTION '@% என்ற பயனர் காணப்படவில்லை (Handle not found).', v_clean_handle;
+    END IF;
+
+    IF v_target.id = v_sender_id THEN
+        RAISE EXCEPTION 'உங்களையே நீங்கள் அழைக்க முடியாது.';
+    END IF;
+
+    -- Strict Same-Party Isolation
+    IF v_target.party_id <> v_team.party_id THEN
+        RAISE EXCEPTION 'வேறு கட்சியைச் சார்ந்த உறுப்பினருக்கு அழைப்பு அனுப்ப இயலாது (Cross-party invite blocked).';
+    END IF;
+
+    -- Block check
+    IF EXISTS (
+        SELECT 1 FROM public.user_blocks
+        WHERE (blocker_id = v_sender_id AND blocked_id = v_target.id)
+           OR (blocker_id = v_target.id AND blocked_id = v_sender_id)
+    ) THEN
+        RAISE EXCEPTION 'இந்தப் பயனருக்கு அழைப்பு அனுப்ப இயலாது.';
+    END IF;
+
+    -- Check if already an active member
+    IF EXISTS (
+        SELECT 1 FROM public.team_members
+        WHERE team_id = p_team_id AND member_id = v_target.id AND status = 'active'
+    ) THEN
+        RAISE EXCEPTION '@% ஏற்கனவே உங்கள் அணியில் உள்ளார்.', v_target.handle;
+    END IF;
+
+    -- Check if a pending invite/request already exists
+    IF EXISTS (
+        SELECT 1 FROM public.team_invites_requests
+        WHERE team_id = p_team_id
+          AND status = 'pending'
+          AND ((sender_id = v_sender_id AND recipient_id = v_target.id)
+            OR (sender_id = v_target.id AND recipient_id = v_team.leader_id))
+    ) THEN
+        RAISE EXCEPTION '@%-க்கு ஏற்கனவே ஒரு நிலுவையில் உள்ள கோரிக்கை உள்ளது.', v_target.handle;
+    END IF;
+
+    INSERT INTO public.team_invites_requests (team_id, sender_id, recipient_id, type, status)
+    VALUES (p_team_id, v_sender_id, v_target.id, 'invite', 'pending')
+    RETURNING id INTO v_req_id;
+
+    RETURN jsonb_build_object(
+        'request_id', v_req_id,
+        'recipient_id', v_target.id,
+        'recipient_handle', v_target.handle,
+        'recipient_name', v_target.full_name,
+        'team_name', v_team.team_name
+    );
+END;
+$$;
+
+-- 4. Member Requests to Join Team via Leader's @handle OR Team Code (Same Party Only)
+CREATE OR REPLACE FUNCTION public.request_join_team(
+    p_target TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_raw TEXT := TRIM(COALESCE(p_target, ''));
+    v_clean_handle TEXT := LOWER(REPLACE(v_raw, '@', ''));
+    v_requester RECORD;
+    v_team RECORD;
+    v_leader RECORD;
+    v_req_id UUID;
+    v_recent_count INTEGER;
+BEGIN
+    IF v_raw = '' THEN
+        RAISE EXCEPTION 'தலைவரின் @handle அல்லது அணிக் குறியீட்டை (Team Code) உள்ளிடவும்.';
+    END IF;
+
+    SELECT * INTO v_requester FROM public.profiles WHERE id = v_user_id AND deleted_at IS NULL;
+    IF v_requester.id IS NULL THEN
+        RAISE EXCEPTION 'Profile not found';
+    END IF;
+
+    -- Rate limit
+    SELECT COUNT(*) INTO v_recent_count
+    FROM public.team_invites_requests
+    WHERE sender_id = v_user_id AND created_at >= NOW() - INTERVAL '1 hour';
+
+    IF v_recent_count >= 20 THEN
+        RAISE EXCEPTION 'அதிக கோரிக்கைகள் அனுப்பப்பட்டுவிட்டன. சிறிது நேரம் கழித்து முயற்சிக்கவும்.';
+    END IF;
+
+    -- 1. Try matching exact Team Code first
+    SELECT * INTO v_team
+    FROM public.teams
+    WHERE UPPER(team_code) = UPPER(v_raw) AND deleted_at IS NULL
+    LIMIT 1;
+
+    -- 2. If not matched by Team Code, look up Leader by @handle
+    IF v_team.id IS NULL THEN
+        SELECT * INTO v_leader
+        FROM public.profiles
+        WHERE LOWER(handle) = v_clean_handle AND role = 'leader' AND deleted_at IS NULL
+        LIMIT 1;
+
+        IF v_leader.id IS NOT NULL THEN
+            SELECT * INTO v_team
+            FROM public.teams
+            WHERE leader_id = v_leader.id AND deleted_at IS NULL
+            ORDER BY created_at ASC
+            LIMIT 1;
+        END IF;
+    ELSE
+        SELECT * INTO v_leader FROM public.profiles WHERE id = v_team.leader_id;
+    END IF;
+
+    IF v_team.id IS NULL THEN
+        RAISE EXCEPTION 'அணி அல்லது தலைவர் (@%) காணப்படவில்லை. சரியான @handle அல்லது Team Code உள்ளிடவும்.', v_clean_handle;
+    END IF;
+
+    IF v_team.leader_id = v_user_id THEN
+        RAISE EXCEPTION 'நீங்களே இந்த அணியின் தலைவராக உள்ளீர்கள்.';
+    END IF;
+
+    -- Strict Same-Party Check
+    IF v_team.party_id <> v_requester.party_id THEN
+        RAISE EXCEPTION 'வேறு கட்சியின் அணியில் சேர இயலாது (Cross-party join blocked).';
+    END IF;
+
+    -- Block check
+    IF EXISTS (
+        SELECT 1 FROM public.user_blocks
+        WHERE (blocker_id = v_user_id AND blocked_id = v_team.leader_id)
+           OR (blocker_id = v_team.leader_id AND blocked_id = v_user_id)
+    ) THEN
+        RAISE EXCEPTION 'இந்த அணிக்கு கோரிக்கை அனுப்ப இயலாது.';
+    END IF;
+
+    -- Already a member?
+    IF EXISTS (
+        SELECT 1 FROM public.team_members
+        WHERE team_id = v_team.id AND member_id = v_user_id AND status = 'active'
+    ) THEN
+        RAISE EXCEPTION 'நீங்கள் ஏற்கனவே இந்த அணியில் உறுப்பினராக உள்ளீர்கள்.';
+    END IF;
+
+    -- Already pending?
+    IF EXISTS (
+        SELECT 1 FROM public.team_invites_requests
+        WHERE team_id = v_team.id AND status = 'pending'
+          AND ((sender_id = v_user_id AND recipient_id = v_team.leader_id)
+            OR (recipient_id = v_user_id))
+    ) THEN
+        RAISE EXCEPTION 'இந்த அணிக்கு ஏற்கனவே நிலுவையில் உள்ள கோரிக்கை உள்ளது.';
+    END IF;
+
+    INSERT INTO public.team_invites_requests (team_id, sender_id, recipient_id, type, status)
+    VALUES (v_team.id, v_user_id, v_team.leader_id, 'request', 'pending')
+    RETURNING id INTO v_req_id;
+
+    RETURN jsonb_build_object(
+        'request_id', v_req_id,
+        'team_id', v_team.id,
+        'team_name', v_team.team_name,
+        'leader_handle', COALESCE(v_leader.handle, ''),
+        'leader_name', COALESCE(v_leader.full_name, '')
+    );
+END;
+$$;
+
+-- 5. Accept, Reject, or Cancel an Invite/Request (Server-side atomic add to team_members)
+CREATE OR REPLACE FUNCTION public.respond_team_invite_request(
+    p_request_id UUID,
+    p_action TEXT -- 'accepted', 'rejected', 'cancelled'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_req RECORD;
+    v_team RECORD;
+    v_member_id UUID;
+BEGIN
+    IF p_action NOT IN ('accepted', 'rejected', 'cancelled') THEN
+        RAISE EXCEPTION 'Invalid action: %', p_action;
+    END IF;
+
+    SELECT * INTO v_req FROM public.team_invites_requests WHERE id = p_request_id;
+    IF v_req.id IS NULL THEN
+        RAISE EXCEPTION 'கோரிக்கை கிடைக்கவில்லை.';
+    END IF;
+
+    IF v_req.status <> 'pending' THEN
+        RAISE EXCEPTION 'இந்தக் கோரிக்கை ஏற்கனவே % செய்யப்பட்டுவிட்டது.', v_req.status;
+    END IF;
+
+    SELECT * INTO v_team FROM public.teams WHERE id = v_req.team_id AND deleted_at IS NULL;
+    IF v_team.id IS NULL THEN
+        RAISE EXCEPTION 'அணி கிடைக்கவில்லை.';
+    END IF;
+
+    IF p_action = 'cancelled' THEN
+        IF v_req.sender_id <> v_user_id THEN
+            RAISE EXCEPTION 'அனுப்பியவர் மட்டுமே ரத்து செய்ய முடியும்.';
+        END IF;
+    ELSE
+        -- Accept/Reject must be by recipient (or active deputy for join requests)
+        IF NOT (
+            v_req.recipient_id = v_user_id
+            OR (v_req.type = 'request' AND (v_team.leader_id = v_user_id OR public.is_deputy_active(v_team.id, v_user_id)))
+        ) THEN
+            RAISE EXCEPTION 'இக்கோரிக்கையை ஏற்கவோ நிராகரிக்கவோ உங்களுக்கு அனுமதி இல்லை.';
+        END IF;
+    END IF;
+
+    UPDATE public.team_invites_requests
+    SET status = p_action, updated_at = NOW()
+    WHERE id = p_request_id;
+
+    IF p_action = 'accepted' THEN
+        v_member_id := CASE WHEN v_req.type = 'invite' THEN v_req.recipient_id ELSE v_req.sender_id END;
+
+        -- Double-check same party permanently
+        IF (SELECT party_id FROM public.profiles WHERE id = v_member_id) <> v_team.party_id THEN
+            RAISE EXCEPTION 'Cross-party membership blocked.';
+        END IF;
+
+        INSERT INTO public.team_members (team_id, member_id, status, joined_at, updated_at)
+        VALUES (v_req.team_id, v_member_id, 'active', NOW(), NOW())
+        ON CONFLICT (team_id, member_id) DO UPDATE SET
+            status = 'active',
+            updated_at = NOW();
+    END IF;
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'status', p_action,
+        'team_id', v_req.team_id
+    );
+END;
+$$;
+
+-- 6. List Pending Incoming & Outgoing Invites/Requests for Current User
+CREATE OR REPLACE FUNCTION public.get_my_team_invites_requests()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_incoming JSONB;
+    v_outgoing JSONB;
+BEGIN
+    SELECT COALESCE(jsonb_agg(row_data ORDER BY created_at DESC), '[]'::jsonb) INTO v_incoming
+    FROM (
+        SELECT
+            r.id,
+            r.team_id,
+            t.team_name,
+            t.team_code,
+            r.type,
+            r.status,
+            r.created_at,
+            sp.id AS sender_id,
+            sp.full_name AS sender_name,
+            sp.handle AS sender_handle,
+            sp.party_position AS sender_position
+        FROM public.team_invites_requests r
+        JOIN public.teams t ON t.id = r.team_id
+        JOIN public.profiles sp ON sp.id = r.sender_id
+        WHERE r.status = 'pending'
+          AND t.deleted_at IS NULL
+          AND (
+              r.recipient_id = v_user_id
+              OR (r.type = 'request' AND (t.leader_id = v_user_id OR public.is_deputy_active(t.id, v_user_id)))
+          )
+    ) row_data;
+
+    SELECT COALESCE(jsonb_agg(row_data ORDER BY created_at DESC), '[]'::jsonb) INTO v_outgoing
+    FROM (
+        SELECT
+            r.id,
+            r.team_id,
+            t.team_name,
+            t.team_code,
+            r.type,
+            r.status,
+            r.created_at,
+            rp.id AS recipient_id,
+            rp.full_name AS recipient_name,
+            rp.handle AS recipient_handle,
+            rp.party_position AS recipient_position
+        FROM public.team_invites_requests r
+        JOIN public.teams t ON t.id = r.team_id
+        JOIN public.profiles rp ON rp.id = r.recipient_id
+        WHERE r.status = 'pending'
+          AND t.deleted_at IS NULL
+          AND r.sender_id = v_user_id
+    ) row_data;
+
+    RETURN jsonb_build_object(
+        'incoming', v_incoming,
+        'outgoing', v_outgoing
+    );
+END;
+$$;
+
+-- 7. Fetch Current Active Team for a Member (or null)
+CREATE OR REPLACE FUNCTION public.get_member_current_team()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_res JSONB;
+BEGIN
+    SELECT jsonb_build_object(
+        'team_id', t.id,
+        'team_name', t.team_name,
+        'team_code', t.team_code,
+        'leader_id', t.leader_id,
+        'leader_name', lp.full_name,
+        'leader_handle', lp.handle,
+        'joined_at', tm.joined_at
+    ) INTO v_res
+    FROM public.team_members tm
+    JOIN public.teams t ON t.id = tm.team_id
+    JOIN public.profiles lp ON lp.id = t.leader_id
+    WHERE tm.member_id = v_user_id
+      AND tm.status = 'active'
+      AND t.deleted_at IS NULL
+    ORDER BY tm.joined_at DESC
+    LIMIT 1;
+
+    RETURN v_res;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.ensure_leader_team() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.send_team_invite(UUID, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.request_join_team(TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.respond_team_invite_request(UUID, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_my_team_invites_requests() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_member_current_team() TO authenticated;
+

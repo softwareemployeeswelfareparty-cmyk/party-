@@ -12,6 +12,9 @@ class TeamProvider extends ChangeNotifier {
   List<Map<String, dynamic>> _editRequests = [];
   List<Map<String, dynamic>> _incomingRequests = [];
   List<Map<String, dynamic>> _outgoingRequests = [];
+  List<Map<String, dynamic>> _groups = [];
+  List<Map<String, dynamic>> _connectionHistory = [];
+  Map<String, dynamic> _historyStats = {'total_events': 0, 'accepted_count': 0, 'pending_count': 0};
   Map<String, dynamic>? _memberCurrentTeam;
   bool _isLoading = false;
   String? _errorMessage;
@@ -22,6 +25,9 @@ class TeamProvider extends ChangeNotifier {
   List<Map<String, dynamic>> get editRequests => _editRequests;
   List<Map<String, dynamic>> get incomingRequests => _incomingRequests;
   List<Map<String, dynamic>> get outgoingRequests => _outgoingRequests;
+  List<Map<String, dynamic>> get groups => _groups;
+  List<Map<String, dynamic>> get connectionHistory => _connectionHistory;
+  Map<String, dynamic> get historyStats => _historyStats;
   Map<String, dynamic>? get memberCurrentTeam => _memberCurrentTeam;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
@@ -50,6 +56,7 @@ class TeamProvider extends ChangeNotifier {
       if (_team != null) {
         await loadTeamData(_team!.id);
         await fetchInvitesAndRequests();
+        await fetchConnectionHistory();
         return _team!.id;
       }
       _isLoading = false;
@@ -87,11 +94,15 @@ class TeamProvider extends ChangeNotifier {
       if (statsRes is Map) {
         if (statsRes['members'] != null) {
           final memList = statsRes['members'] as List;
-          _members = memList.map((m) => TeamMemberModel.fromJson(m)).toList();
+          _members = memList.map((m) => TeamMemberModel.fromJson(Map<String, dynamic>.from(m as Map))).toList();
         }
         if (statsRes['inactive_alerts'] != null) {
           final inactList = statsRes['inactive_alerts'] as List;
-          _inactiveMembers = inactList.map((m) => TeamMemberModel.fromJson(m)).toList();
+          _inactiveMembers = inactList.map((m) => TeamMemberModel.fromJson(Map<String, dynamic>.from(m as Map))).toList();
+        }
+        if (statsRes['groups'] != null) {
+          final grpList = statsRes['groups'] as List;
+          _groups = grpList.map((g) => Map<String, dynamic>.from(g as Map)).toList();
         }
       }
 
@@ -262,6 +273,7 @@ class TeamProvider extends ChangeNotifier {
         _memberCurrentTeam = null;
       }
       await fetchInvitesAndRequests();
+      await fetchConnectionHistory();
       _isLoading = false;
       notifyListeners();
     } catch (e) {
@@ -290,6 +302,7 @@ class TeamProvider extends ChangeNotifier {
       });
 
       await fetchInvitesAndRequests();
+      await fetchConnectionHistory();
       return true;
     } catch (e) {
       _errorMessage = _extractPgError(e);
@@ -306,6 +319,7 @@ class TeamProvider extends ChangeNotifier {
         'p_target': handleOrCode.trim(),
       });
       await fetchInvitesAndRequests();
+      await fetchConnectionHistory();
       return true;
     } catch (e) {
       _errorMessage = _extractPgError(e);
@@ -333,6 +347,7 @@ class TeamProvider extends ChangeNotifier {
         await loadMemberTeamState();
       }
       await fetchInvitesAndRequests();
+      await fetchConnectionHistory();
       return true;
     } catch (e) {
       _errorMessage = _extractPgError(e);
@@ -358,6 +373,69 @@ class TeamProvider extends ChangeNotifier {
       return true;
     } catch (e) {
       _errorMessage = 'அணியிலிருந்து வெளியேறுவதில் பிழை: ${_extractPgError(e)}';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Fetch full Handle Connection History (invites, requests, accepted, rejected, cancelled)
+  Future<void> fetchConnectionHistory() async {
+    try {
+      final res = await _supabase.client.rpc('get_handle_connection_history');
+      if (res is Map) {
+        final list = res['history'] as List? ?? [];
+        _connectionHistory = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        _historyStats = {
+          'total_events': res['total_events'] ?? _connectionHistory.length,
+          'accepted_count': res['accepted_count'] ?? 0,
+          'pending_count': res['pending_count'] ?? 0,
+        };
+        notifyListeners();
+      }
+    } catch (_) {
+      // Safe fallback if RPC hasn't been migrated yet: synthesize from incoming + outgoing
+      _connectionHistory = [
+        ..._incomingRequests.map((r) => {...r, 'direction': 'incoming', 'other_name': r['sender_name'], 'other_handle': r['sender_handle']}),
+        ..._outgoingRequests.map((r) => {...r, 'direction': 'outgoing', 'other_name': r['recipient_name'], 'other_handle': r['recipient_handle']}),
+      ];
+      notifyListeners();
+    }
+  }
+
+  /// Create a new Sub-Group / Team inside the Leader's Team (e.g. 'Ward 5', 'Video Team')
+  Future<bool> createTeamGroup(String name) async {
+    _errorMessage = null;
+    try {
+      if (_team == null) await ensureAndLoadLeaderTeam();
+      if (_team == null) return false;
+
+      await _supabase.client.rpc('create_team_group', params: {
+        'p_team_id': _team!.id,
+        'p_name': name.trim(),
+      });
+      await loadTeamData(_team!.id);
+      return true;
+    } catch (e) {
+      _errorMessage = _extractPgError(e);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Assign a member to a Sub-Group (or null to remove from group)
+  Future<bool> assignMemberToGroup(String memberId, String? groupId) async {
+    if (_team == null) return false;
+    _errorMessage = null;
+    try {
+      await _supabase.client.rpc('assign_member_group', params: {
+        'p_team_id': _team!.id,
+        'p_member_id': memberId,
+        'p_group_id': groupId,
+      });
+      await loadTeamData(_team!.id);
+      return true;
+    } catch (e) {
+      _errorMessage = _extractPgError(e);
       notifyListeners();
       return false;
     }

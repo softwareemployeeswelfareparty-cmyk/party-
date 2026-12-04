@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/utils/task_share_helper.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/team_provider.dart';
 import '../../providers/theme_provider.dart';
+import 'my_team_screen.dart';
 
 class TaskCreateScreen extends StatefulWidget {
   const TaskCreateScreen({super.key});
@@ -32,8 +34,22 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
   void initState() {
     super.initState();
     final teamProv = Provider.of<TeamProvider>(context, listen: false);
-    // Select all members by default
-    _selectedMemberIds.addAll(teamProv.members.map((m) => m.memberId));
+    if (teamProv.members.isNotEmpty) {
+      _selectedMemberIds.addAll(teamProv.members.map((m) => m.memberId));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final tProv = Provider.of<TeamProvider>(context, listen: false);
+      final taskProv = Provider.of<TaskProvider>(context, listen: false);
+      final teamId = await tProv.ensureAndLoadLeaderTeam();
+      if (teamId != null) {
+        await taskProv.fetchTemplates(teamId);
+      }
+      if (mounted && _selectedMemberIds.isEmpty && tProv.members.isNotEmpty) {
+        setState(() {
+          _selectedMemberIds.addAll(tProv.members.map((m) => m.memberId));
+        });
+      }
+    });
   }
 
   @override
@@ -107,10 +123,82 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
     );
 
     if (taskId != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('பணி வெற்றிகரமாக உருவாக்கப்பட்டு உறுப்பினர்களுக்கு ஒதுக்கப்பட்டது!')),
+      await taskProv.fetchTasks(teamId: teamId, isLeader: true);
+      if (!mounted) return;
+
+      final selectedNames = teamProv.members
+          .where((m) => _selectedMemberIds.contains(m.memberId))
+          .map((m) => '${m.fullName} (@${m.handle})')
+          .toList();
+
+      final shareMsg = TaskShareHelper.buildWhatsAppMessage(
+        taskId: taskId,
+        title: _titleController.text.trim(),
+        eventName: _eventController.text.trim(),
+        deadline: _deadline,
+        platforms: _selectedPlatforms.toList(),
+        notes: _notesController.text.trim(),
+        assignedNames: selectedNames,
       );
-      Navigator.of(context).pop();
+
+      await showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.check_circle, color: Colors.green),
+              SizedBox(width: 8),
+              Expanded(child: Text('பணி உருவாக்கப்பட்டது!', style: TextStyle(fontSize: 17))),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${selectedNames.length} உறுப்பினர்களுக்கு பணி ஒதுக்கப்பட்டது.',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'இப்போது இந்தப் பணியையும் இணைப்பையும் WhatsApp-ல் பகிரலாம். உறுப்பினர்கள் பதிவிட்ட பின் செயலியில் தங்கள் லிங்கை அப்டேட் செய்வார்கள்.',
+                style: TextStyle(fontSize: 13, color: Colors.black87),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => TaskShareHelper.copyMessage(ctx, shareMsg),
+              child: const Text('நகலெடு (Copy)'),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).pop();
+              },
+              child: const Text('மூடு'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700),
+              onPressed: () async {
+                await TaskShareHelper.openWhatsAppShare(ctx, shareMsg);
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                if (mounted) Navigator.of(context).pop();
+              },
+              icon: const Icon(Icons.share, color: Colors.white, size: 18),
+              label: const Text('WhatsApp பகிர்', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(taskProv.errorMessage ?? 'பணி உருவாக்க முடியவில்லை. மீண்டும் முயற்சிக்கவும்.'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
     }
   }
 
@@ -285,10 +373,72 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                 ),
                 const SizedBox(height: 4),
 
+                if (teamProv.groups.isNotEmpty) ...[
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: teamProv.groups.map((grp) {
+                        final grpId = grp['id'] as String;
+                        final grpMemberIds = teamProv.members
+                            .where((m) => m.groupId == grpId)
+                            .map((m) => m.memberId)
+                            .toList();
+                        final allGrpSelected = grpMemberIds.isNotEmpty &&
+                            grpMemberIds.every((id) => _selectedMemberIds.contains(id));
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8.0, bottom: 8.0),
+                          child: FilterChip(
+                            label: Text('${grp['name']} (${grpMemberIds.length})'),
+                            selected: allGrpSelected,
+                            onSelected: (val) {
+                              setState(() {
+                                if (val) {
+                                  _selectedMemberIds.addAll(grpMemberIds);
+                                } else {
+                                  _selectedMemberIds.removeAll(grpMemberIds);
+                                }
+                              });
+                            },
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
+
                 if (teamProv.members.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(16.0),
-                    child: Text('அணியில் உறுப்பினர்கள் இல்லை. உறுப்பினர்களை இணைக்கவும்.'),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16.0),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.amber.shade200),
+                    ),
+                    child: Column(
+                      children: [
+                        const Text(
+                          'அணியில் உறுப்பினர்கள் இல்லை. முதலில் உறுப்பினர்களை அணியில் சேர்க்கவும்.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const MyTeamScreen()),
+                            );
+                            if (mounted) {
+                              final tProv = Provider.of<TeamProvider>(context, listen: false);
+                              setState(() {
+                                _selectedMemberIds.addAll(tProv.members.map((m) => m.memberId));
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.group_add_rounded),
+                          label: const Text('எனது அணி / உறுப்பினர் சேர்க்க'),
+                        ),
+                      ],
+                    ),
                   )
                 else
                   Container(
@@ -317,7 +467,7 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                             });
                           },
                           title: Text(member.fullName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                          subtitle: Text('@${member.handle} &bull; ${member.partyPosition}', style: const TextStyle(fontSize: 12)),
+                          subtitle: Text('@${member.handle} • ${member.partyPosition}', style: const TextStyle(fontSize: 12)),
                           controlAffinity: ListTileControlAffinity.trailing,
                         );
                       },

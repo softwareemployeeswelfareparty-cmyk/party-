@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/utils/task_share_helper.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/team_provider.dart';
@@ -99,27 +101,146 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Header Stats Overview
+                      // Leader Role & Handle Identity Banner (Clear distinction vs Member)
+                      if (auth.userProfile != null)
+                        Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 16.0),
+                          padding: const EdgeInsets.all(16.0),
+                          decoration: BoxDecoration(
+                            gradient: partyTheme.headerGradient,
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: [
+                              BoxShadow(
+                                color: partyTheme.primaryColor.withOpacity(0.22),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 24,
+                                backgroundColor: Colors.white.withOpacity(0.2),
+                                child: const Icon(Icons.shield_rounded, color: Colors.amber, size: 28),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.amber.shade400,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: const Text(
+                                        '👑 அணித் தலைவர் (LEADER)',
+                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.black87),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      auth.userProfile!.fullName,
+                                      style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                                    ),
+                                    Row(
+                                      children: [
+                                        Text(
+                                          'என் ஹேண்டில்: @${auth.userProfile!.handle}',
+                                          style: TextStyle(color: Colors.white.withOpacity(0.95), fontSize: 13, fontWeight: FontWeight.w600),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        InkWell(
+                                          onTap: () {
+                                            Clipboard.setData(ClipboardData(text: '@${auth.userProfile!.handle}'));
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(content: Text('உங்கள் ஹேண்டில் நகலெடுக்கப்பட்டது: @${auth.userProfile!.handle}')),
+                                            );
+                                          },
+                                          child: const Icon(Icons.copy_rounded, color: Colors.white70, size: 15),
+                                        ),
+                                      ],
+                                    ),
+                                    if (teamProv.team != null)
+                                      Text(
+                                        '${teamProv.team!.teamName} • Code: ${teamProv.team!.teamCode}',
+                                        style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 11),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 14),
+
+                      // Header Stats Overview (Tappable to enter Team & History)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        child: Row(
+                        child: Column(
                           children: [
-                            Expanded(
-                              child: _buildMetricCard(
-                                title: loc.text('active_tasks'),
-                                value: '${taskProv.tasks.length}',
-                                icon: Icons.assignment_outlined,
-                                color: partyTheme.primaryColor,
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildMetricCard(
+                                    title: 'அணிகள் / குழுக்கள்',
+                                    value: '1 • ${teamProv.groups.length} குழு',
+                                    icon: Icons.workspaces_rounded,
+                                    color: Colors.indigo,
+                                    onTap: () async {
+                                      await Navigator.of(context).push(
+                                        MaterialPageRoute(builder: (_) => const MyTeamScreen(initialTab: 0)),
+                                      );
+                                      _loadDashboardData();
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: _buildMetricCard(
+                                    title: 'இணைந்த ஹேண்ட்லர்கள்',
+                                    value: '${teamProv.members.length}',
+                                    icon: Icons.group_outlined,
+                                    color: partyTheme.secondaryColor,
+                                    onTap: () async {
+                                      await Navigator.of(context).push(
+                                        MaterialPageRoute(builder: (_) => const MyTeamScreen(initialTab: 0)),
+                                      );
+                                      _loadDashboardData();
+                                    },
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _buildMetricCard(
-                                title: 'மொத்த உறுப்பினர்கள்',
-                                value: '${teamProv.members.length}',
-                                icon: Icons.group_outlined,
-                                color: partyTheme.secondaryColor,
-                              ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildMetricCard(
+                                    title: loc.text('active_tasks'),
+                                    value: '${taskProv.tasks.length}',
+                                    icon: Icons.assignment_outlined,
+                                    color: partyTheme.primaryColor,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: _buildMetricCard(
+                                    title: 'இணைப்பு வரலாறு',
+                                    value: '${teamProv.historyStats['total_events'] ?? teamProv.connectionHistory.length}',
+                                    icon: Icons.history_rounded,
+                                    color: Colors.teal,
+                                    onTap: () async {
+                                      await Navigator.of(context).push(
+                                        MaterialPageRoute(builder: (_) => const MyTeamScreen(initialTab: 1)),
+                                      );
+                                      _loadDashboardData();
+                                    },
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -164,18 +285,24 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                               label: loc.text('create_task'),
                               icon: Icons.add_task_rounded,
                               color: partyTheme.primaryColor,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(builder: (_) => const TaskCreateScreen()),
-                              ),
+                              onTap: () async {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(builder: (_) => const TaskCreateScreen()),
+                                );
+                                _loadDashboardData();
+                              },
                             ),
                             _buildQuickActionBtn(
                               label: loc.text('my_team'),
                               icon: Icons.groups_rounded,
                               color: Colors.indigo,
                               badgeCount: teamProv.incomingRequests.length,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(builder: (_) => const MyTeamScreen()),
-                              ),
+                              onTap: () async {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(builder: (_) => const MyTeamScreen()),
+                                );
+                                _loadDashboardData();
+                              },
                             ),
                             _buildQuickActionBtn(
                               label: loc.text('deputy_leader'),
@@ -295,25 +422,46 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                                   ],
                                   const SizedBox(height: 12),
 
-                                  // Assigned vs Done vs Pending Metrics
+                                  // Assigned vs Done vs Pending Metrics + WhatsApp Share
                                   Row(
                                     children: [
-                                      _buildStatusBadge(
-                                        label: 'ஒதுக்கப்பட்டவை: ${task.assignedCount}',
-                                        color: Colors.blue.shade100,
-                                        textColor: Colors.blue.shade900,
+                                      Expanded(
+                                        child: Wrap(
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          children: [
+                                            _buildStatusBadge(
+                                              label: 'ஒதுக்கப்பட்டவை: ${task.assignedCount}',
+                                              color: Colors.blue.shade100,
+                                              textColor: Colors.blue.shade900,
+                                            ),
+                                            _buildStatusBadge(
+                                              label: 'முடிக்கப்பட்டவை: ${task.doneCount}',
+                                              color: Colors.green.shade100,
+                                              textColor: Colors.green.shade900,
+                                            ),
+                                            _buildStatusBadge(
+                                              label: 'நிலுவை: ${task.pendingCount}',
+                                              color: Colors.orange.shade100,
+                                              textColor: Colors.orange.shade900,
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                      const SizedBox(width: 8),
-                                      _buildStatusBadge(
-                                        label: 'முடிக்கப்பட்டவை: ${task.doneCount}',
-                                        color: Colors.green.shade100,
-                                        textColor: Colors.green.shade900,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      _buildStatusBadge(
-                                        label: 'நிலுவை: ${task.pendingCount}',
-                                        color: Colors.orange.shade100,
-                                        textColor: Colors.orange.shade900,
+                                      IconButton(
+                                        icon: const Icon(Icons.share_rounded, color: Colors.green, size: 22),
+                                        tooltip: 'WhatsApp-ல் பகிர்',
+                                        onPressed: () {
+                                          final msg = TaskShareHelper.buildWhatsAppMessage(
+                                            taskId: task.id,
+                                            title: task.title,
+                                            eventName: task.eventName,
+                                            deadline: task.deadline,
+                                            platforms: task.platforms,
+                                            notes: task.notes,
+                                          );
+                                          TaskShareHelper.openWhatsAppShare(context, msg);
+                                        },
                                       ),
                                     ],
                                   ),
@@ -338,42 +486,54 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
     required String value,
     required IconData icon,
     required Color color,
+    VoidCallback? onTap,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.03),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            backgroundColor: color.withOpacity(0.12),
-            child: Icon(icon, color: color, size: 22),
-          ),
-          const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                value,
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.grey.shade200),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: color.withOpacity(0.12),
+              child: Icon(icon, color: color, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                  ),
+                ],
               ),
-              Text(
-                title,
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }

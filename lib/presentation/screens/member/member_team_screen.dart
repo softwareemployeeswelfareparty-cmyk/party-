@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/team_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/party_glass_card.dart';
@@ -107,12 +109,14 @@ class _MemberTeamScreenState extends State<MemberTeamScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = Provider.of<AuthProvider>(context);
     final teamProv = Provider.of<TeamProvider>(context);
     final partyTheme = Provider.of<ThemeProvider>(context).currentPartyTheme;
 
     final currentTeam = teamProv.memberCurrentTeam;
     final incomingInvites = teamProv.incomingRequests;
     final outgoingRequests = teamProv.outgoingRequests;
+    final history = teamProv.connectionHistory;
 
     return Scaffold(
       appBar: AppBar(
@@ -127,6 +131,37 @@ class _MemberTeamScreenState extends State<MemberTeamScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // 0. My Handle Identity
+                if (auth.userProfile != null)
+                  PartyGlassCard(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('உங்கள் ஹேண்டில் (My Handle)', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                            const SizedBox(height: 2),
+                            Text(
+                              '@${auth.userProfile!.handle}',
+                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: partyTheme.primaryColor),
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.copy_rounded),
+                          tooltip: 'ஹேண்டில் நகலெடு',
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: '@${auth.userProfile!.handle}'));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('நகலெடுக்கப்பட்டது: @${auth.userProfile!.handle}')),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+
                 // 1. Current Active Team Card
                 if (currentTeam != null)
                   PartyGlassCard(
@@ -297,6 +332,51 @@ class _MemberTeamScreenState extends State<MemberTeamScreen> {
                           TextButton(
                             onPressed: () => _respond(req['id'], 'cancelled', 'கோரிக்கை ரத்து செய்யப்பட்டது'),
                             child: const Text('ரத்து', style: TextStyle(color: Colors.red)),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+
+                // 5. Connection History
+                if (history.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
+                    child: Text(
+                      'இணைப்பு வரலாறு (${history.length})',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  ...history.map((item) {
+                    final status = (item['status'] ?? 'pending').toString();
+                    final otherHandle = (item['other_handle'] ?? '').toString();
+                    final teamName = (item['team_name'] ?? '').toString();
+                    return PartyGlassCard(
+                      child: Row(
+                        children: [
+                          Icon(
+                            status == 'accepted'
+                                ? Icons.check_circle_rounded
+                                : status == 'rejected'
+                                    ? Icons.cancel_rounded
+                                    : Icons.history_rounded,
+                            color: status == 'accepted'
+                                ? Colors.green
+                                : status == 'rejected'
+                                    ? Colors.red
+                                    : Colors.amber,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('$teamName (@$otherHandle)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                                Text('நிலை: $status', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                              ],
+                            ),
                           ),
                         ],
                       ),

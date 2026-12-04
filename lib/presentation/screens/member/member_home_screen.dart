@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../providers/auth_provider.dart';
@@ -129,6 +130,88 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // Member Role & Handle Identity Card (Clear distinction vs Leader)
+                      if (auth.userProfile != null)
+                        Container(
+                          margin: const EdgeInsets.only(left: 16, right: 16, bottom: 14),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.teal.shade200),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.03),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 22,
+                                backgroundColor: Colors.teal.shade50,
+                                child: Icon(Icons.person_rounded, color: Colors.teal.shade700, size: 26),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.teal.shade600,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: const Text(
+                                        '🙋 கள உறுப்பினர் (MEMBER)',
+                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      auth.userProfile!.fullName,
+                                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                    ),
+                                    Row(
+                                      children: [
+                                        Text(
+                                          'என் ஹேண்டில்: @${auth.userProfile!.handle}',
+                                          style: TextStyle(fontSize: 12, color: Colors.teal.shade800, fontWeight: FontWeight.w600),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        InkWell(
+                                          onTap: () {
+                                            Clipboard.setData(ClipboardData(text: '@${auth.userProfile!.handle}'));
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(content: Text('உங்கள் ஹேண்டில் நகலெடுக்கப்பட்டது: @${auth.userProfile!.handle}')),
+                                            );
+                                          },
+                                          child: Icon(Icons.copy_rounded, color: Colors.teal.shade600, size: 15),
+                                        ),
+                                      ],
+                                    ),
+                                    if (teamProv.memberCurrentTeam != null)
+                                      Text(
+                                        'அணி: ${teamProv.memberCurrentTeam!['team_name']} (@${teamProv.memberCurrentTeam!['leader_handle']})',
+                                        style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.groups_rounded, color: Colors.indigo),
+                                tooltip: 'எனது அணி',
+                                onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute(builder: (_) => const MemberTeamScreen()),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
                       // Pending Tasks Prominent Banner (Requirement 10)
                       Container(
                         margin: const EdgeInsets.symmetric(horizontal: 16.0),

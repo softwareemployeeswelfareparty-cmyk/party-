@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/utils/task_share_helper.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/party_glass_card.dart';
@@ -105,12 +106,11 @@ class _TaskReviewScreenState extends State<TaskReviewScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.share_rounded),
-            tooltip: 'பணி இணைப்பை பகிர் (Deep Link)',
+            tooltip: 'WhatsApp-ல் பகிர் (Share)',
             onPressed: () {
-              final deepLink = 'tvktracker://task/${widget.taskId}';
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('பணி இணைப்பு நகலெடுக்கப்பட்டது: $deepLink')),
-              );
+              final deepLink = TaskShareHelper.buildDeepLink(widget.taskId);
+              final msg = '📢 *களப்பணி:* ${widget.taskTitle}\n🔗 $deepLink';
+              TaskShareHelper.openWhatsAppShare(context, msg);
             },
           ),
         ],

@@ -85,24 +85,47 @@ class TeamProvider extends ChangeNotifier {
           .single();
       _team = TeamModel.fromJson(teamRes);
 
-      // 2. Fetch stats & members via RPC
-      final statsRes = await _supabase.client.rpc(
-        'get_leader_dashboard_stats',
-        params: {'p_team_id': teamId},
-      );
+      // 2. Fetch stats & members via RPC (with direct table fallback)
+      bool loadedFromRpc = false;
+      try {
+        final statsRes = await _supabase.client.rpc(
+          'get_leader_dashboard_stats',
+          params: {'p_team_id': teamId},
+        );
 
-      if (statsRes is Map) {
-        if (statsRes['members'] != null) {
-          final memList = statsRes['members'] as List;
-          _members = memList.map((m) => TeamMemberModel.fromJson(Map<String, dynamic>.from(m as Map))).toList();
+        if (statsRes is Map) {
+          if (statsRes['members'] != null) {
+            final memList = statsRes['members'] as List;
+            _members = memList.map((m) => TeamMemberModel.fromJson(Map<String, dynamic>.from(m as Map))).toList();
+            loadedFromRpc = true;
+          }
+          if (statsRes['inactive_alerts'] != null) {
+            final inactList = statsRes['inactive_alerts'] as List;
+            _inactiveMembers = inactList.map((m) => TeamMemberModel.fromJson(Map<String, dynamic>.from(m as Map))).toList();
+          }
+          if (statsRes['groups'] != null) {
+            final grpList = statsRes['groups'] as List;
+            _groups = grpList.map((g) => Map<String, dynamic>.from(g as Map)).toList();
+          }
         }
-        if (statsRes['inactive_alerts'] != null) {
-          final inactList = statsRes['inactive_alerts'] as List;
-          _inactiveMembers = inactList.map((m) => TeamMemberModel.fromJson(Map<String, dynamic>.from(m as Map))).toList();
-        }
-        if (statsRes['groups'] != null) {
-          final grpList = statsRes['groups'] as List;
-          _groups = grpList.map((g) => Map<String, dynamic>.from(g as Map)).toList();
+      } catch (rpcErr) {
+        debugPrint('get_leader_dashboard_stats note: $rpcErr');
+      }
+
+      // Direct fallback query on team_members if RPC failed or returned empty
+      if (!loadedFromRpc || _members.isEmpty) {
+        try {
+          final directRes = await _supabase.client
+              .from('team_members')
+              .select('id, team_id, member_id, group_id, status, profiles:member_id(full_name, handle, photo_url, party_position, ward)')
+              .eq('team_id', teamId)
+              .neq('status', 'removed');
+          final rows = directRes as List;
+          if (rows.isNotEmpty) {
+            _members = rows.map((r) => TeamMemberModel.fromJson(Map<String, dynamic>.from(r as Map))).toList();
+          }
+        } catch (directErr) {
+          debugPrint('Direct team_members fallback note: $directErr');
         }
       }
 
@@ -110,7 +133,7 @@ class TeamProvider extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       _isLoading = false;
-      _errorMessage = 'அணி விவரங்களை ஏற்றுவதில் பிழை: $e';
+      _errorMessage = 'அணி விவரங்களை ஏற்றுவதில் பிழை: ${_extractPgError(e)}';
       notifyListeners();
     }
   }

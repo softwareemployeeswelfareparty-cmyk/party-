@@ -87,21 +87,25 @@ class TeamMemberModel {
       monthlyAssigned > 0 ? (monthlyCompleted / monthlyAssigned) * 100 : 0.0;
 
   factory TeamMemberModel.fromJson(Map<String, dynamic> json) {
+    final profileMap = json['profiles'] is Map
+        ? Map<String, dynamic>.from(json['profiles'] as Map)
+        : const <String, dynamic>{};
+
     return TeamMemberModel(
       id: json['id'] as String? ?? '',
       teamId: json['team_id'] as String? ?? '',
       memberId: json['member_id'] as String? ?? json['id'] as String? ?? '',
       groupId: json['group_id'] as String?,
       status: json['status'] as String? ?? json['member_status'] as String? ?? 'active',
-      fullName: json['full_name'] as String? ?? '',
-      handle: json['handle'] as String? ?? '',
-      photoUrl: json['photo_url'] as String?,
-      partyPosition: json['party_position'] as String? ?? '',
-      ward: json['ward'] as String? ?? '',
-      weeklyAssigned: json['weekly_assigned'] as int? ?? 0,
-      weeklyCompleted: json['weekly_completed'] as int? ?? 0,
-      monthlyAssigned: json['monthly_assigned'] as int? ?? 0,
-      monthlyCompleted: json['monthly_completed'] as int? ?? 0,
+      fullName: (json['full_name'] as String?) ?? (profileMap['full_name'] as String?) ?? '',
+      handle: (json['handle'] as String?) ?? (profileMap['handle'] as String?) ?? '',
+      photoUrl: (json['photo_url'] as String?) ?? (profileMap['photo_url'] as String?),
+      partyPosition: (json['party_position'] as String?) ?? (profileMap['party_position'] as String?) ?? '',
+      ward: (json['ward'] as String?) ?? (profileMap['ward'] as String?) ?? '',
+      weeklyAssigned: (json['weekly_assigned'] as num?)?.toInt() ?? 0,
+      weeklyCompleted: (json['weekly_completed'] as num?)?.toInt() ?? 0,
+      monthlyAssigned: (json['monthly_assigned'] as num?)?.toInt() ?? 0,
+      monthlyCompleted: (json['monthly_completed'] as num?)?.toInt() ?? 0,
     );
   }
 }

@@ -24,7 +24,7 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
   DateTime _deadline = DateTime.now().add(const Duration(days: 1, hours: 2));
   final Set<String> _selectedPlatforms = {'instagram', 'facebook', 'x', 'whatsapp'};
   final Set<String> _selectedMemberIds = {};
-  bool _selectAllMembers = true;
+  bool _userEditedSelection = false;
   bool _saveAsTemplate = false;
   List<int> _remindersConfig = [24, 2]; // 24 hours & 2 hours before deadline
 
@@ -37,19 +37,23 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
     if (teamProv.members.isNotEmpty) {
       _selectedMemberIds.addAll(teamProv.members.map((m) => m.memberId));
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final tProv = Provider.of<TeamProvider>(context, listen: false);
-      final taskProv = Provider.of<TaskProvider>(context, listen: false);
-      final teamId = await tProv.ensureAndLoadLeaderTeam();
-      if (teamId != null) {
-        await taskProv.fetchTemplates(teamId);
-      }
-      if (mounted && _selectedMemberIds.isEmpty && tProv.members.isNotEmpty) {
-        setState(() {
-          _selectedMemberIds.addAll(tProv.members.map((m) => m.memberId));
-        });
-      }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reloadTeamMembers();
     });
+  }
+
+  Future<void> _reloadTeamMembers() async {
+    final tProv = Provider.of<TeamProvider>(context, listen: false);
+    final taskProv = Provider.of<TaskProvider>(context, listen: false);
+    final teamId = await tProv.ensureAndLoadLeaderTeam();
+    if (teamId != null) {
+      await taskProv.fetchTemplates(teamId);
+    }
+    if (mounted && !_userEditedSelection && tProv.members.isNotEmpty) {
+      setState(() {
+        _selectedMemberIds.addAll(tProv.members.map((m) => m.memberId));
+      });
+    }
   }
 
   @override
@@ -345,17 +349,27 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                // Member Assignment Checklist with Select All
+                // Member Assignment Checklist with Select All & Refresh
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'பணியாளர் ஒதுக்கீடு (${_selectedMemberIds.length}/${teamProv.members.length})',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                    Row(
+                      children: [
+                        Text(
+                          'பணியாளர் ஒதுக்கீடு (${_selectedMemberIds.length}/${teamProv.members.length})',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          tooltip: 'உறுப்பினர்களைப் புதுப்பி',
+                          onPressed: _reloadTeamMembers,
+                        ),
+                      ],
                     ),
                     TextButton(
                       onPressed: () {
                         setState(() {
+                          _userEditedSelection = true;
                           if (_selectedMemberIds.length == teamProv.members.length) {
                             _selectedMemberIds.clear();
                           } else {
@@ -371,6 +385,14 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                     ),
                   ],
                 ),
+                if (teamProv.errorMessage != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8.0),
+                    child: Text(
+                      teamProv.errorMessage!,
+                      style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+                    ),
+                  ),
                 const SizedBox(height: 4),
 
                 if (teamProv.groups.isNotEmpty) ...[
@@ -417,10 +439,69 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                     ),
                     child: Column(
                       children: [
-                        const Text(
-                          'அணியில் உறுப்பினர்கள் இல்லை. முதலில் உறுப்பினர்களை அணியில் சேர்க்கவும்.',
-                          textAlign: TextAlign.center,
-                        ),
+                        if (teamProv.isLoading)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 10),
+                            child: CircularProgressIndicator(),
+                          )
+                        else ...[
+                          const Text(
+                            'பணி ஒதுக்க அணியில் இன்னும் செயலில் உள்ள உறுப்பினர்கள் இல்லை.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          if (teamProv.incomingRequests.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            ...teamProv.incomingRequests.map((req) {
+                              final handle = (req['sender_handle'] ?? '').toString();
+                              final name = (req['sender_name'] ?? '').toString();
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 6),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.orange.shade200),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text('$name (@$handle) சேரக் கோரியுள்ளார்',
+                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                    ),
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: Colors.green.shade700,
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      ),
+                                      onPressed: () async {
+                                        await teamProv.respondToInviteOrRequest(
+                                          requestId: req['id'],
+                                          action: 'accepted',
+                                          isLeader: true,
+                                        );
+                                        if (mounted) {
+                                          setState(() {
+                                            _selectedMemberIds.addAll(teamProv.members.map((m) => m.memberId));
+                                          });
+                                        }
+                                      },
+                                      child: const Text('ஏற்கவும்', style: TextStyle(fontSize: 11, color: Colors.white)),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                          if (teamProv.outgoingRequests.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              'அழைப்பு நிலுவையில் உள்ளவர்கள்: ${teamProv.outgoingRequests.map((e) => '@${e['recipient_handle']}').join(', ')}\n(அவர்கள் தங்கள் போனில் "ஏற்கவும்" தட்டியதும் இங்கே தோன்றுவார்கள்)',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12, color: Colors.orange.shade900),
+                            ),
+                          ],
+                        ],
                         const SizedBox(height: 10),
                         OutlinedButton.icon(
                           onPressed: () async {
@@ -428,10 +509,7 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                               MaterialPageRoute(builder: (_) => const MyTeamScreen()),
                             );
                             if (mounted) {
-                              final tProv = Provider.of<TeamProvider>(context, listen: false);
-                              setState(() {
-                                _selectedMemberIds.addAll(tProv.members.map((m) => m.memberId));
-                              });
+                              await _reloadTeamMembers();
                             }
                           },
                           icon: const Icon(Icons.group_add_rounded),
@@ -459,6 +537,7 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                           value: isSelected,
                           onChanged: (val) {
                             setState(() {
+                              _userEditedSelection = true;
                               if (val == true) {
                                 _selectedMemberIds.add(member.memberId);
                               } else {

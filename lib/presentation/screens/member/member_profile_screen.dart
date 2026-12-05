@@ -4,8 +4,8 @@ import '../../../core/localization/app_localizations.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/gamification_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../widgets/account_settings_actions.dart';
 import '../../widgets/party_glass_card.dart';
-import '../auth/signin_screen.dart';
 
 class MemberProfileScreen extends StatefulWidget {
   const MemberProfileScreen({super.key});
@@ -31,38 +31,7 @@ class _MemberProfileScreenState extends State<MemberProfileScreen> {
   }
 
   void _confirmDeleteAccount() {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('கணக்கை நீக்க வேண்டுமா?'),
-          content: const Text(
-            'தங்களின் கணக்கு தற்காலிகமாக முடக்கப்படும். 30 நாட்களுக்குள் மீண்டும் உள்நுழைந்து மீட்டெடுக்கலாம். 30 நாட்களுக்குப் பிறகு தரவுகள் நிரந்தரமாக நீக்கப்படும்.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('ரத்து'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-              onPressed: () async {
-                Navigator.of(context).pop();
-                final auth = Provider.of<AuthProvider>(context, listen: false);
-                await auth.signOut();
-                if (mounted) {
-                  Navigator.of(context).pushAndRemoveUntil(
-                    MaterialPageRoute(builder: (_) => const SignInScreen()),
-                    (route) => false,
-                  );
-                }
-              },
-              child: const Text('நீக்கு (Soft Delete)'),
-            ),
-          ],
-        );
-      },
-    );
+    AccountSettingsActions.showPermanentDeleteDialog(context);
   }
 
   @override
@@ -209,15 +178,24 @@ class _MemberProfileScreenState extends State<MemberProfileScreen> {
               Text('தனியுரிமை மற்றும் தரவு மேலாண்மை (DPDP Act)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
               const SizedBox(height: 8),
               ListTile(
+                leading: const Icon(Icons.alternate_email_rounded, color: Colors.indigo),
+                title: const Text('ஹேண்டில் மாற்றுக (Rename Handle)'),
+                subtitle: Text('@${user.handle}'),
+                onTap: () => AccountSettingsActions.showRenameHandleDialog(context),
+              ),
+              ListTile(
                 leading: const Icon(Icons.download_rounded, color: Colors.blue),
                 title: Text(loc.text('data_export')),
                 subtitle: const Text('தங்களின் அனைத்து தகவல்களையும் ஏற்றுமதி செய்க'),
                 onTap: _exportData,
               ),
               ListTile(
-                leading: const Icon(Icons.delete_outline, color: Colors.red),
-                title: Text(loc.text('delete_account'), style: const TextStyle(color: Colors.red)),
-                subtitle: const Text('30-நாள் மீட்பு அவகாசத்துடன் கணக்கை நீக்கு'),
+                leading: const Icon(Icons.delete_forever_outlined, color: Colors.red),
+                title: const Text(
+                  'நிரந்தர கணக்கு நீக்கம் (Permanent Delete Account)',
+                  style: TextStyle(color: Colors.red),
+                ),
+                subtitle: const Text('மீட்டெடுக்க முடியாத நிரந்தர கணக்கு மற்றும் தரவு நீக்கம்'),
                 onTap: _confirmDeleteAccount,
               ),
             ],

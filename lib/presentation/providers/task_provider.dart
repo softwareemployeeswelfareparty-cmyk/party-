@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/models/task_model.dart';
 import '../../core/services/offline_sync_service.dart';
+import '../../core/services/storage_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/utils/link_validator.dart';
 
@@ -10,16 +13,21 @@ class TaskProvider extends ChangeNotifier {
   List<TaskModel> _tasks = [];
   List<TaskModel> _templates = [];
   List<TaskSubmissionModel> _currentSubmissions = [];
+  List<Map<String, dynamic>> _currentTaskProgress = [];
+  List<TaskAttachmentModel> _currentTaskAttachments = [];
+  RealtimeChannel? _taskRealtimeChannel;
   bool _isLoading = false;
   String? _errorMessage;
 
   List<TaskModel> get tasks => _tasks;
   List<TaskModel> get templates => _templates;
   List<TaskSubmissionModel> get currentSubmissions => _currentSubmissions;
+  List<Map<String, dynamic>> get currentTaskProgress => _currentTaskProgress;
+  List<TaskAttachmentModel> get currentTaskAttachments => _currentTaskAttachments;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
-  /// Fetch tasks for current user (leader/deputy sees all in team; member sees assigned)
+  /// Fetch tasks for current user (leader/deputy sees all in team; member sees assigned across 5 states)
   Future<void> fetchTasks({required String teamId, required bool isLeader}) async {
     _isLoading = true;
     _errorMessage = null;
@@ -27,10 +35,13 @@ class TaskProvider extends ChangeNotifier {
 
     try {
       final user = _supabase.currentUser;
-      if (user == null) return;
+      if (user == null) {
+        _isLoading = false;
+        notifyListeners();
+        return;
+      }
 
       if (isLeader) {
-        // Leader fetches team tasks
         final res = await _supabase.client
             .from('tasks')
             .select('''
@@ -43,13 +54,31 @@ class TaskProvider extends ChangeNotifier {
             .eq('is_template', false)
             .order('created_at', ascending: false);
 
-        _tasks = (res as List).map((json) => TaskModel.fromJson(json)).toList();
+        _tasks = (res as List)
+            .map((json) => TaskModel.fromJson(Map<String, dynamic>.from(json as Map)))
+            .toList();
       } else {
-        // Member fetches assigned tasks via member home RPC
-        final res = await _supabase.client.rpc('get_member_home_data');
-        if (res is Map && res['pending_tasks'] != null) {
-          final pTasks = res['pending_tasks'] as List;
-          _tasks = pTasks.map((t) => TaskModel.fromJson(t)).toList();
+        // Phase 4: Try grouped member tasks RPC (supports Pending/InProgress/Submitted/Completed + Attachments + Leader info)
+        bool loadedGrouped = false;
+        try {
+          final groupedRes = await _supabase.client.rpc('get_member_tasks_grouped');
+          if (groupedRes is Map && groupedRes['tasks'] != null) {
+            final tList = groupedRes['tasks'] as List;
+            _tasks = tList
+                .map((t) => TaskModel.fromJson(Map<String, dynamic>.from(t as Map)))
+                .toList();
+            loadedGrouped = true;
+          }
+        } catch (_) {}
+
+        if (!loadedGrouped) {
+          final res = await _supabase.client.rpc('get_member_home_data');
+          if (res is Map && res['pending_tasks'] != null) {
+            final pTasks = res['pending_tasks'] as List;
+            _tasks = pTasks
+                .map((t) => TaskModel.fromJson(Map<String, dynamic>.from(t as Map)))
+                .toList();
+          }
         }
       }
       _isLoading = false;
@@ -61,15 +90,18 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
-  /// Create a new task and assign to selected members
-  Future<String?> createTask({
+  /// Create a new task with optional Priority, External Link, and Media Attachments (Phase 3 & 7)
+  Future<TaskModel?> createTask({
     required String teamId,
     required String title,
     String? eventName,
     required DateTime deadline,
     required List<String> platforms,
     String? notes,
+    String priority = 'medium',
+    String? externalLink,
     required List<String> assignedMemberIds,
+    List<Map<String, dynamic>> pendingFiles = const [], // [{'file': File, 'mediaType': 'image'|'video'}]
     bool saveAsTemplate = false,
     String? templateName,
     List<int> remindersConfig = const [24, 2],
@@ -78,10 +110,10 @@ class TaskProvider extends ChangeNotifier {
     if (user == null) return null;
 
     _isLoading = true;
+    _errorMessage = null;
     notifyListeners();
 
     try {
-      // 1. Insert task
       final taskRes = await _supabase.client.from('tasks').insert({
         'team_id': teamId,
         'creator_id': user.id,
@@ -90,22 +122,54 @@ class TaskProvider extends ChangeNotifier {
         'deadline': deadline.toIso8601String(),
         'platforms': platforms,
         'notes': notes?.trim(),
+        'priority': priority,
+        'external_link': externalLink?.trim().isNotEmpty == true ? externalLink!.trim() : null,
         'is_template': false,
         'reminders_config': remindersConfig,
       }).select().single();
 
-      final taskId = taskRes['id'] as String;
+      final createdTask = TaskModel.fromJson(Map<String, dynamic>.from(taskRes));
+      final taskId = createdTask.id;
 
       // 2. Insert assignments
       if (assignedMemberIds.isNotEmpty) {
         final assignments = assignedMemberIds.map((memId) => {
           'task_id': taskId,
           'member_id': memId,
+          'status': 'pending',
         }).toList();
         await _supabase.client.from('task_assignments').insert(assignments);
+
+        // Create in-app notifications for assigned members
+        final shareTok = createdTask.shareToken ?? taskId;
+        final notifs = assignedMemberIds.map((memId) => {
+          'user_id': memId,
+          'team_id': teamId,
+          'type': 'task_assigned',
+          'title': 'புதிய பணி: ${title.trim()}',
+          'body': 'காலக்கெடு: ${deadline.day}/${deadline.month} ${deadline.hour.toString().padLeft(2, '0')}:${deadline.minute.toString().padLeft(2, '0')}',
+          'deep_link': 'tvktracker://task/$shareTok',
+        }).toList();
+        try {
+          await _supabase.client.from('notifications').insert(notifs);
+        } catch (_) {}
       }
 
-      // 3. Save as template if requested
+      // 3. Upload Image/Video Attachments securely (Phase 7)
+      for (final item in pendingFiles) {
+        final file = item['file'] as File?;
+        final mediaType = item['mediaType'] as String? ?? 'image';
+        if (file != null) {
+          await StorageService.instance.uploadTaskAttachment(
+            taskId: taskId,
+            file: file,
+            mediaType: mediaType,
+            uploaderRole: 'leader',
+          );
+        }
+      }
+
+      // 4. Save as template if requested
       if (saveAsTemplate) {
         await _supabase.client.from('tasks').insert({
           'team_id': teamId,
@@ -115,6 +179,8 @@ class TaskProvider extends ChangeNotifier {
           'deadline': deadline.toIso8601String(),
           'platforms': platforms,
           'notes': notes?.trim(),
+          'priority': priority,
+          'external_link': externalLink?.trim().isNotEmpty == true ? externalLink!.trim() : null,
           'is_template': true,
           'template_name': templateName ?? title.trim(),
           'reminders_config': remindersConfig,
@@ -123,7 +189,7 @@ class TaskProvider extends ChangeNotifier {
 
       _isLoading = false;
       notifyListeners();
-      return taskId;
+      return createdTask;
     } catch (e) {
       _isLoading = false;
       _errorMessage = 'பணி உருவாக்குவதில் பிழை: $e';
@@ -143,9 +209,84 @@ class TaskProvider extends ChangeNotifier {
           .isFilter('deleted_at', null)
           .order('created_at', ascending: false);
 
-      _templates = (res as List).map((j) => TaskModel.fromJson(j)).toList();
+      _templates = (res as List)
+          .map((j) => TaskModel.fromJson(Map<String, dynamic>.from(j as Map)))
+          .toList();
       notifyListeners();
     } catch (_) {}
+  }
+
+  /// Member updates task progress status + notes (Phase 4 & 6)
+  Future<bool> updateMemberTaskProgress({
+    required String taskId,
+    required String status, // 'pending', 'in_progress', 'submitted', 'completed'
+    String? notes,
+  }) async {
+    _errorMessage = null;
+    try {
+      await _supabase.client.rpc('update_member_task_progress', params: {
+        'p_task_id': taskId,
+        'p_status': status,
+        'p_notes': notes,
+      });
+      await fetchTasks(teamId: '', isLeader: false);
+      return true;
+    } catch (e) {
+      _errorMessage = e is PostgrestException ? e.message : e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Fetch task attachments for authorized viewer
+  Future<void> fetchTaskAttachments(String taskId) async {
+    try {
+      final res = await _supabase.client
+          .from('task_attachments')
+          .select()
+          .eq('task_id', taskId)
+          .order('created_at', ascending: false);
+      _currentTaskAttachments = (res as List)
+          .map((e) => TaskAttachmentModel.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Fetch per-member assignment progress & reassignment flags for Leader (Phase 6 & 10C)
+  Future<void> fetchLeaderTaskProgress(String taskId) async {
+    try {
+      final res = await _supabase.client.rpc('get_leader_task_progress', params: {
+        'p_task_id': taskId,
+      });
+      if (res is Map && res['assignments'] != null) {
+        _currentTaskProgress = (res['assignments'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  /// Reassign an unfinished task (e.g. from a deleted member) to an active member (Phase 10C)
+  Future<bool> reassignTaskAssignment({
+    required String taskId,
+    required String assignmentId,
+    required String newMemberId,
+  }) async {
+    _errorMessage = null;
+    try {
+      await _supabase.client.rpc('reassign_task_assignment', params: {
+        'p_assignment_id': assignmentId,
+        'p_new_member_id': newMemberId,
+      });
+      await fetchLeaderTaskProgress(taskId);
+      return true;
+    } catch (e) {
+      _errorMessage = e is PostgrestException ? e.message : e.toString();
+      notifyListeners();
+      return false;
+    }
   }
 
   /// Submit a social media post link for a platform
@@ -164,7 +305,6 @@ class TaskProvider extends ChangeNotifier {
       );
     }
 
-    // WhatsApp Status validation
     if (platform.toLowerCase() == 'whatsapp') {
       if (!isWhatsappShared) {
         return const LinkValidationResult(
@@ -174,7 +314,6 @@ class TaskProvider extends ChangeNotifier {
         );
       }
     } else {
-      // Social platform link validation
       if (postLink == null || postLink.trim().isEmpty) {
         return const LinkValidationResult(
           isValid: false,
@@ -190,7 +329,6 @@ class TaskProvider extends ChangeNotifier {
     }
 
     try {
-      // Upsert submission
       await _supabase.client.from('task_submissions').upsert({
         'task_id': taskId,
         'member_id': user.id,
@@ -201,9 +339,13 @@ class TaskProvider extends ChangeNotifier {
         'submitted_at': DateTime.now().toIso8601String(),
       }, onConflict: 'task_id,member_id,platform');
 
+      // Also update assignment status to 'submitted' & notify Leader
+      try {
+        await updateMemberTaskProgress(taskId: taskId, status: 'submitted');
+      } catch (_) {}
+
       return LinkValidationResult.success;
     } catch (e) {
-      // Queue locally if offline
       await OfflineSyncService.instance.queueSubmission({
         'type': 'submission',
         'task_id': taskId,
@@ -250,13 +392,16 @@ class TaskProvider extends ChangeNotifier {
           rejectionReason: j['rejection_reason'],
           reviewedBy: j['reviewed_by'],
           reviewedAt: j['reviewed_at'] != null ? DateTime.parse(j['reviewed_at']) : null,
-          pointsAwarded: j['points_awarded'] ?? 0,
+          pointsAwarded: (j['points_awarded'] as num?)?.toInt() ?? 0,
           isOnTime: j['is_on_time'] ?? true,
           submittedAt: DateTime.parse(j['submitted_at']),
           memberName: profile?['full_name'],
           memberHandle: profile?['handle'],
         );
       }).toList();
+
+      await fetchTaskAttachments(taskId);
+      await fetchLeaderTaskProgress(taskId);
 
       _isLoading = false;
       notifyListeners();
@@ -279,17 +424,24 @@ class TaskProvider extends ChangeNotifier {
 
     final idx = _currentSubmissions.indexWhere((s) => s.id == submissionId);
     if (idx != -1) {
+      final sub = _currentSubmissions[idx];
+      await _supabase.client
+          .from('task_assignments')
+          .update({'status': 'completed', 'is_completed': true, 'updated_at': DateTime.now().toIso8601String()})
+          .eq('task_id', sub.taskId)
+          .eq('member_id', sub.memberId);
+
       _currentSubmissions[idx] = TaskSubmissionModel(
-        id: _currentSubmissions[idx].id,
-        taskId: _currentSubmissions[idx].taskId,
-        memberId: _currentSubmissions[idx].memberId,
-        platform: _currentSubmissions[idx].platform,
-        postLink: _currentSubmissions[idx].postLink,
-        isWhatsappShared: _currentSubmissions[idx].isWhatsappShared,
+        id: sub.id,
+        taskId: sub.taskId,
+        memberId: sub.memberId,
+        platform: sub.platform,
+        postLink: sub.postLink,
+        isWhatsappShared: sub.isWhatsappShared,
         status: 'approved',
-        submittedAt: _currentSubmissions[idx].submittedAt,
-        memberName: _currentSubmissions[idx].memberName,
-        memberHandle: _currentSubmissions[idx].memberHandle,
+        submittedAt: sub.submittedAt,
+        memberName: sub.memberName,
+        memberHandle: sub.memberHandle,
         reviewedBy: user.id,
         reviewedAt: DateTime.now(),
       );
@@ -311,18 +463,25 @@ class TaskProvider extends ChangeNotifier {
 
     final idx = _currentSubmissions.indexWhere((s) => s.id == submissionId);
     if (idx != -1) {
+      final sub = _currentSubmissions[idx];
+      await _supabase.client
+          .from('task_assignments')
+          .update({'status': 'rejected', 'is_completed': false, 'updated_at': DateTime.now().toIso8601String()})
+          .eq('task_id', sub.taskId)
+          .eq('member_id', sub.memberId);
+
       _currentSubmissions[idx] = TaskSubmissionModel(
-        id: _currentSubmissions[idx].id,
-        taskId: _currentSubmissions[idx].taskId,
-        memberId: _currentSubmissions[idx].memberId,
-        platform: _currentSubmissions[idx].platform,
-        postLink: _currentSubmissions[idx].postLink,
-        isWhatsappShared: _currentSubmissions[idx].isWhatsappShared,
+        id: sub.id,
+        taskId: sub.taskId,
+        memberId: sub.memberId,
+        platform: sub.platform,
+        postLink: sub.postLink,
+        isWhatsappShared: sub.isWhatsappShared,
         status: 'rejected',
         rejectionReason: reason.trim(),
-        submittedAt: _currentSubmissions[idx].submittedAt,
-        memberName: _currentSubmissions[idx].memberName,
-        memberHandle: _currentSubmissions[idx].memberHandle,
+        submittedAt: sub.submittedAt,
+        memberName: sub.memberName,
+        memberHandle: sub.memberHandle,
         reviewedBy: user.id,
         reviewedAt: DateTime.now(),
       );
@@ -350,5 +509,44 @@ class TaskProvider extends ChangeNotifier {
     }).eq('id', taskId);
     _tasks.removeWhere((t) => t.id == taskId);
     notifyListeners();
+  }
+
+  /// Subscribe to Realtime task & submission progress updates (Phase 6)
+  void subscribeRealtime({required bool isLeader, String? teamId}) {
+    final user = _supabase.currentUser;
+    if (user == null) return;
+
+    unsubscribeRealtime();
+    final channel = _supabase.client.channel('task_realtime_${user.id}');
+
+    Future<void> refresh() async {
+      if (isLeader && teamId != null) {
+        await fetchTasks(teamId: teamId, isLeader: true);
+      } else if (!isLeader) {
+        await fetchTasks(teamId: '', isLeader: false);
+      }
+    }
+
+    channel
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'tasks', callback: (_) => refresh())
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'task_assignments', callback: (_) => refresh())
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'task_submissions', callback: (_) => refresh())
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'task_attachments', callback: (_) => refresh())
+        .subscribe();
+
+    _taskRealtimeChannel = channel;
+  }
+
+  void unsubscribeRealtime() {
+    if (_taskRealtimeChannel != null) {
+      _supabase.client.removeChannel(_taskRealtimeChannel!);
+      _taskRealtimeChannel = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    unsubscribeRealtime();
+    super.dispose();
   }
 }

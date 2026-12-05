@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/constants/app_constants.dart';
 import '../../core/models/user_profile_model.dart';
 import '../../core/services/supabase_service.dart';
 
@@ -10,6 +12,7 @@ class AuthProvider extends ChangeNotifier {
   final SupabaseService _supabase = SupabaseService.instance;
 
   UserProfile? _userProfile;
+  ProfileLoadStatus _profileLoadStatus = ProfileLoadStatus.ok;
   bool _isLoading = false;
   String? _errorMessage;
 
@@ -29,6 +32,7 @@ class AuthProvider extends ChangeNotifier {
   Timer? _handleDebounceTimer;
 
   UserProfile? get userProfile => _userProfile;
+  ProfileLoadStatus get profileLoadStatus => _profileLoadStatus;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   String? get selectedPartyCode => _selectedPartyCode;
@@ -275,19 +279,99 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  /// Load current user profile from Supabase
-  Future<void> loadCurrentUserProfile() async {
+  /// Load current user profile from Supabase with explicit status (prevents handle screen on network errors)
+  Future<ProfileLoadStatus> loadCurrentUserProfile() async {
     final user = _supabase.currentUser;
     if (user == null) {
       _userProfile = null;
+      _profileLoadStatus = ProfileLoadStatus.notFound;
       notifyListeners();
-      return;
+      return ProfileLoadStatus.notFound;
     }
 
+    final result = await _supabase.fetchUserProfileWithStatus(user.id);
+    _profileLoadStatus = result.status;
+    if (result.status == ProfileLoadStatus.ok) {
+      _userProfile = result.profile;
+      _errorMessage = null;
+    } else if (result.status == ProfileLoadStatus.revoked) {
+      // Account permanently deleted / deleting: immediately force sign-out
+      _userProfile = null;
+      _errorMessage = 'இந்த கணக்கு நிரந்தரமாக நீக்கப்பட்டுவிட்டது. அணுகல் முடக்கப்பட்டுள்ளது.';
+      await _supabase.signOut();
+    } else if (result.status == ProfileLoadStatus.error) {
+      _errorMessage = 'சுயவிவரத்தை ஏற்றுவதில் பிழை. மீண்டும் முயற்சிக்கவும்.';
+    } else {
+      _userProfile = null;
+    }
+    notifyListeners();
+    return result.status;
+  }
+
+  /// Rename current user's unique handle atomically in DB (Phase 1)
+  Future<bool> renameHandle(String newHandle) async {
+    if (_userProfile == null) return false;
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
     try {
-      _userProfile = await _supabase.getUserProfile(user.id);
+      final updatedHandle = await _supabase.renameHandle(newHandle);
+      _userProfile = _userProfile!.copyWith(handle: updatedHandle);
+      _isLoading = false;
       notifyListeners();
-    } catch (_) {}
+      return true;
+    } catch (e) {
+      _isLoading = false;
+      if (e is PostgrestException) {
+        _errorMessage = e.message;
+      } else {
+        _errorMessage = 'ஹேண்டில் மாற்றுவதில் பிழை: $e';
+      }
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// True Server-Side Permanent Account Deletion (Phase 10)
+  Future<Map<String, dynamic>> permanentlyDeleteAccount({
+    required String confirmText,
+    String? transferToUserId,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final result = await _supabase.permanentlyDeleteAccount(
+        confirmText: confirmText,
+        transferToUserId: transferToUserId,
+      );
+
+      final isSuccess = result['success'] == true && result['status'] == 'completed';
+      if (isSuccess) {
+        // Clear all local persisted state & sign out
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(AppConstants.prefPartyCode);
+        await prefs.remove(AppConstants.prefOfflineQueue);
+        await _supabase.signOut();
+        _userProfile = null;
+        _selectedPartyCode = null;
+        _selectedPartyId = null;
+        _profileLoadStatus = ProfileLoadStatus.revoked;
+      } else {
+        _errorMessage = result['error']?.toString() ?? 'கணக்கு நீக்கம் முழுமையடையவில்லை. மீண்டும் முயற்சிக்கவும்.';
+      }
+
+      _isLoading = false;
+      notifyListeners();
+      return result;
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = 'கணக்கு நீக்குவதில் பிழை ஏற்பட்டது: $e';
+      notifyListeners();
+      return {'success': false, 'status': 'failed', 'error': _errorMessage};
+    }
   }
 
   /// Sign out
@@ -296,6 +380,7 @@ class AuthProvider extends ChangeNotifier {
     _userProfile = null;
     _selectedPartyCode = null;
     _selectedPartyId = null;
+    _profileLoadStatus = ProfileLoadStatus.notFound;
     notifyListeners();
   }
 

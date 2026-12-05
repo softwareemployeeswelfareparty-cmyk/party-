@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/task_share_helper.dart';
@@ -19,11 +21,15 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
   final _titleController = TextEditingController();
   final _eventController = TextEditingController();
   final _notesController = TextEditingController();
+  final _externalLinkController = TextEditingController();
   final _templateNameController = TextEditingController();
 
   DateTime _deadline = DateTime.now().add(const Duration(days: 1, hours: 2));
+  String _priority = 'medium';
   final Set<String> _selectedPlatforms = {'instagram', 'facebook', 'x', 'whatsapp'};
   final Set<String> _selectedMemberIds = {};
+  final List<Map<String, dynamic>> _pendingFiles = [];
+  final ImagePicker _picker = ImagePicker();
   bool _userEditedSelection = false;
   bool _saveAsTemplate = false;
   List<int> _remindersConfig = [24, 2]; // 24 hours & 2 hours before deadline
@@ -61,8 +67,35 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
     _titleController.dispose();
     _eventController.dispose();
     _notesController.dispose();
+    _externalLinkController.dispose();
     _templateNameController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickAttachment(String mediaType) async {
+    try {
+      XFile? picked;
+      if (mediaType == 'image') {
+        picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+      } else {
+        picked = await _picker.pickVideo(source: ImageSource.gallery);
+      }
+      if (picked != null && mounted) {
+        setState(() {
+          _pendingFiles.add({
+            'file': File(picked!.path),
+            'mediaType': mediaType,
+            'name': picked.name,
+          });
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('கோப்பு தேர்வில் பிழை: $e')),
+        );
+      }
+    }
   }
 
   void _pickDeadline() async {
@@ -113,20 +146,23 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
     final taskProv = Provider.of<TaskProvider>(context, listen: false);
     final teamId = teamProv.team?.id ?? await teamProv.ensureAndLoadLeaderTeam() ?? auth.userProfile?.id ?? '';
 
-    final taskId = await taskProv.createTask(
+    final createdTask = await taskProv.createTask(
       teamId: teamId,
       title: _titleController.text.trim(),
       eventName: _eventController.text.trim().isNotEmpty ? _eventController.text.trim() : null,
       deadline: _deadline,
       platforms: _selectedPlatforms.toList(),
       notes: _notesController.text.trim().isNotEmpty ? _notesController.text.trim() : null,
+      priority: _priority,
+      externalLink: _externalLinkController.text.trim().isNotEmpty ? _externalLinkController.text.trim() : null,
       assignedMemberIds: _selectedMemberIds.toList(),
+      pendingFiles: _pendingFiles,
       saveAsTemplate: _saveAsTemplate,
       templateName: _templateNameController.text.trim().isNotEmpty ? _templateNameController.text.trim() : null,
       remindersConfig: _remindersConfig,
     );
 
-    if (taskId != null && mounted) {
+    if (createdTask != null && mounted) {
       await taskProv.fetchTasks(teamId: teamId, isLeader: true);
       if (!mounted) return;
 
@@ -136,12 +172,15 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
           .toList();
 
       final shareMsg = TaskShareHelper.buildWhatsAppMessage(
-        taskId: taskId,
+        taskId: createdTask.id,
+        shareToken: createdTask.shareToken,
         title: _titleController.text.trim(),
         eventName: _eventController.text.trim(),
         deadline: _deadline,
         platforms: _selectedPlatforms.toList(),
         notes: _notesController.text.trim(),
+        externalLink: createdTask.externalLink,
+        priority: createdTask.priority,
         assignedNames: selectedNames,
       );
 
@@ -307,10 +346,84 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                   controller: _notesController,
                   maxLines: 3,
                   decoration: InputDecoration(
-                    hintText: 'பணியாளர்கள் பின்பற்ற வேண்டிய வழிகாட்டுதல்கள் (ஊடகங்கள் WhatsApp வழியாக பகிரப்படும்)',
+                    hintText: 'பணியாளர்கள் பின்பற்ற வேண்டிய வழிகாட்டுதல்கள்',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                 ),
+                const SizedBox(height: 16),
+
+                // Priority Selection (Phase 3)
+                const Text('முன்னுரிமை (Priority)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final entry in const {
+                      'low': 'குறைவு (Low)',
+                      'medium': 'நடுத்தரம் (Medium)',
+                      'high': 'அதிகம் (High)',
+                      'urgent': 'அவசரம் (Urgent)',
+                    }.entries)
+                      ChoiceChip(
+                        label: Text(entry.value),
+                        selected: _priority == entry.key,
+                        onSelected: (_) => setState(() => _priority = entry.key),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // External Reference Link (Phase 3)
+                const Text('பணி / குறிப்பு இணைப்பு (Task Reference Link)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                const SizedBox(height: 6),
+                TextFormField(
+                  controller: _externalLinkController,
+                  keyboardType: TextInputType.url,
+                  decoration: InputDecoration(
+                    hintText: 'https://... (விருப்பத்தேர்வு)',
+                    prefixIcon: const Icon(Icons.link_rounded),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Media Attachments (Phase 3 & 7)
+                const Text('படம் / வீடியோ இணைப்பு (Attachments)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _pickAttachment('image'),
+                      icon: const Icon(Icons.image_outlined, size: 18),
+                      label: const Text('படம் சேர் (Image)'),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      onPressed: () => _pickAttachment('video'),
+                      icon: const Icon(Icons.videocam_outlined, size: 18),
+                      label: const Text('வீடியோ சேர் (Video)'),
+                    ),
+                  ],
+                ),
+                if (_pendingFiles.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: List.generate(_pendingFiles.length, (i) {
+                      final f = _pendingFiles[i];
+                      final isVid = f['mediaType'] == 'video';
+                      return Chip(
+                        avatar: Icon(isVid ? Icons.videocam : Icons.image, size: 16),
+                        label: Text(
+                          f['name']?.toString() ?? 'Attachment ${i + 1}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onDeleted: () => setState(() => _pendingFiles.removeAt(i)),
+                      );
+                    }),
+                  ),
+                ],
                 const SizedBox(height: 20),
 
                 // Reminders Config (24h and 2h before deadline)

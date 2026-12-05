@@ -1,6 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tvk_tracker/core/constants/party_themes.dart';
+import 'package:tvk_tracker/core/models/task_model.dart';
+import 'package:tvk_tracker/core/models/user_profile_model.dart';
+import 'package:tvk_tracker/core/services/notification_service.dart';
 import 'package:tvk_tracker/core/utils/link_validator.dart';
+import 'package:tvk_tracker/core/utils/task_share_helper.dart';
 
 void main() {
   group('Fake Link Detection & Platform Domain Verification Tests', () {
@@ -94,6 +98,93 @@ void main() {
     test('Default fallback theme returns TVK', () {
       final fallback = PartyThemes.getTheme('UNKNOWN_CODE');
       expect(fallback.code, equals('TVK'));
+    });
+  });
+
+  group('Phase 1-10 Core Models, Share Tokens & Account Status Tests', () {
+    test('TaskModel.fromJson parses PostgREST aggregate list counts without crashing', () {
+      final task = TaskModel.fromJson({
+        'id': 'task-123',
+        'team_id': 'team-456',
+        'task_number': 7,
+        'title': 'Campaign Rally Video',
+        'deadline': '2026-12-30T10:00:00Z',
+        'platforms': ['instagram', 'x'],
+        'priority': 'urgent',
+        'share_token': 'opaqueToken999',
+        'external_link': 'https://example.com/brief',
+        'assigned_count': [
+          {'count': 5}
+        ],
+        'done_count': [
+          {'count': 2}
+        ],
+        'assignment_status': 'in_progress',
+        'leader_name': 'Arun',
+        'leader_handle': 'arun_leader',
+        'attachments': [
+          {
+            'id': 'att-1',
+            'task_id': 'task-123',
+            'uploader_role': 'leader',
+            'file_path': 'task-123/user/flyer.png',
+            'file_name': 'flyer.png',
+            'media_type': 'image',
+          }
+        ],
+      });
+
+      expect(task.assignedCount, equals(5));
+      expect(task.doneCount, equals(2));
+      expect(task.pendingCount, equals(3));
+      expect(task.priority, equals('urgent'));
+      expect(task.shareToken, equals('opaqueToken999'));
+      expect(task.externalLink, equals('https://example.com/brief'));
+      expect(task.assignmentStatus, equals('in_progress'));
+      expect(task.leaderName, equals('Arun'));
+      expect(task.leaderHandle, equals('arun_leader'));
+      expect(task.attachments.length, equals(1));
+      expect(task.attachments.first.fileName, equals('flyer.png'));
+    });
+
+    test('TaskShareHelper uses opaque shareToken when provided and NotificationService parses it', () {
+      final link = TaskShareHelper.buildDeepLink('uuid-1', shareToken: 'sec_tok_abc123');
+      expect(link, equals('tvktracker://task/sec_tok_abc123'));
+
+      final extractedCustom = NotificationService.extractTaskIdFromDeepLink(link);
+      expect(extractedCustom, equals('sec_tok_abc123'));
+
+      final extractedHttps = NotificationService.extractTaskIdFromDeepLink(
+        'https://partytask.tn/task/sec_tok_xyz789',
+      );
+      expect(extractedHttps, equals('sec_tok_xyz789'));
+    });
+
+    test('UserProfile.isAccountActive and copyWith preserve user ID while updating handle/status', () {
+      final profile = UserProfile(
+        id: 'user-id-1',
+        partyId: 'party-1',
+        role: 'member',
+        handle: 'kumar_old',
+        fullName: 'Kumar',
+        district: 'Chennai',
+        constituency: 'T.Nagar',
+        ward: '12',
+        partyPosition: 'Volunteer',
+        showPublicProfile: false,
+        accountStatus: 'active',
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+
+      expect(profile.isAccountActive, isTrue);
+
+      final renamed = profile.copyWith(handle: 'kumar_new');
+      expect(renamed.id, equals('user-id-1'));
+      expect(renamed.handle, equals('kumar_new'));
+      expect(renamed.isAccountActive, isTrue);
+
+      final deleting = profile.copyWith(accountStatus: 'deleting');
+      expect(deleting.isAccountActive, isFalse);
     });
   });
 }

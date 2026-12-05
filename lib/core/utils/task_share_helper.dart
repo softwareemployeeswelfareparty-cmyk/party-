@@ -3,18 +3,25 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class TaskShareHelper {
-  static String buildDeepLink(String taskId) => 'tvktracker://task/$taskId';
+  /// Builds an opaque secure deep link using shareToken (never predictable UUID alone if token exists)
+  static String buildDeepLink(String taskId, {String? shareToken}) {
+    final token = (shareToken != null && shareToken.trim().isNotEmpty) ? shareToken.trim() : taskId;
+    return 'tvktracker://task/$token';
+  }
 
   static String buildWhatsAppMessage({
     required String taskId,
+    String? shareToken,
     required String title,
     String? eventName,
     required DateTime deadline,
     required List<String> platforms,
     String? notes,
+    String? externalLink,
+    String priority = 'medium',
     List<String> assignedNames = const [],
   }) {
-    final link = buildDeepLink(taskId);
+    final link = buildDeepLink(taskId, shareToken: shareToken);
     final formattedDate =
         '${deadline.day.toString().padLeft(2, '0')}/${deadline.month.toString().padLeft(2, '0')}/${deadline.year} '
         '${deadline.hour.toString().padLeft(2, '0')}:${deadline.minute.toString().padLeft(2, '0')}';
@@ -23,11 +30,15 @@ class TaskShareHelper {
     buffer.writeln('📢 *புதிய களப்பணி அறிவிப்பு / New Task*');
     buffer.writeln('');
     buffer.writeln('📌 *பணி:* $title');
+    buffer.writeln('⚡ *முன்னுரிமை:* ${priority.toUpperCase()}');
     if (eventName != null && eventName.trim().isNotEmpty) {
       buffer.writeln('🎯 *நிகழ்வு:* $eventName');
     }
     buffer.writeln('⏰ *காலக்கெடு:* $formattedDate');
     buffer.writeln('📱 *தளங்கள்:* ${platforms.map((e) => e.toUpperCase()).join(', ')}');
+    if (externalLink != null && externalLink.trim().isNotEmpty) {
+      buffer.writeln('🌐 *குறிப்பு இணைப்பு:* $externalLink');
+    }
     if (notes != null && notes.trim().isNotEmpty) {
       buffer.writeln('📝 *குறிப்பு:* $notes');
     }
@@ -35,7 +46,7 @@ class TaskShareHelper {
       buffer.writeln('👥 *ஒதுக்கப்பட்டவர்கள் (${assignedNames.length}):* ${assignedNames.join(', ')}');
     }
     buffer.writeln('');
-    buffer.writeln('🔗 பதிவேற்றிய பின் கீழே உள்ள இணைப்பில் லிங்க் சமர்ப்பிக்கவும்:');
+    buffer.writeln('🔗 பாதுகாப்பான பணி இணைப்பு (உள்நுழைவு அவசியம்):');
     buffer.writeln(link);
     return buffer.toString();
   }

@@ -2,6 +2,20 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../constants/app_constants.dart';
 import '../models/user_profile_model.dart';
 
+enum ProfileLoadStatus { ok, notFound, revoked, error }
+
+class ProfileFetchResult {
+  final ProfileLoadStatus status;
+  final UserProfile? profile;
+  final String? errorMessage;
+
+  const ProfileFetchResult({
+    required this.status,
+    this.profile,
+    this.errorMessage,
+  });
+}
+
 class SupabaseService {
   static SupabaseService? _instance;
   static SupabaseService get instance => _instance ??= SupabaseService._();
@@ -22,7 +36,7 @@ class SupabaseService {
     );
   }
 
-  /// Sends 6-digit email OTP for Sign-up or Sign-in
+  /// Sends email OTP for Sign-up or Sign-in
   Future<void> sendEmailOtp({
     required String email,
     required bool isSignUp,
@@ -40,7 +54,7 @@ class SupabaseService {
     );
   }
 
-  /// Verifies 6-digit OTP code
+  /// Verifies OTP code
   Future<AuthResponse> verifyEmailOtp({
     required String email,
     required String token,
@@ -59,20 +73,28 @@ class SupabaseService {
       final res = await client.rpc(
         'check_handle_available',
         params: {
-          'p_handle': handle.trim(),
+          'p_handle': handle.trim().replaceAll('@', ''),
           'p_exclude_user_id': excludeUserId,
         },
       );
       return res as bool? ?? false;
     } catch (_) {
-      // Fallback direct check
       final query = client
           .from('profiles')
           .select('id')
-          .ilike('handle', handle.trim());
+          .ilike('handle', handle.trim().replaceAll('@', ''));
       final res = await query;
       return (res as List).isEmpty;
     }
+  }
+
+  /// Rename current user's handle atomically at DB level
+  Future<String> renameHandle(String newHandle) async {
+    final res = await client.rpc(
+      'rename_my_handle',
+      params: {'p_new_handle': newHandle.trim().replaceAll('@', '')},
+    );
+    return res.toString();
   }
 
   /// Resolve party UUID from party code (e.g. 'TVK' -> UUID)
@@ -89,19 +111,46 @@ class SupabaseService {
     }
   }
 
-  /// Fetch user profile with party code
-  Future<UserProfile?> getUserProfile(String userId) async {
+  /// Fetch user profile with status discrimination (avoids showing Create Handle on network error)
+  Future<ProfileFetchResult> fetchUserProfileWithStatus(String userId) async {
     try {
       final data = await client
           .from('profiles')
           .select('*, parties(code)')
           .eq('id', userId)
           .maybeSingle();
-      if (data == null) return null;
-      return UserProfile.fromJson(data);
+      if (data == null) {
+        return const ProfileFetchResult(status: ProfileLoadStatus.notFound);
+      }
+      final profile = UserProfile.fromJson(data);
+      if (!profile.isAccountActive) {
+        return ProfileFetchResult(status: ProfileLoadStatus.revoked, profile: profile);
+      }
+      return ProfileFetchResult(status: ProfileLoadStatus.ok, profile: profile);
     } catch (e) {
-      return null;
+      return ProfileFetchResult(
+        status: ProfileLoadStatus.error,
+        errorMessage: e.toString(),
+      );
     }
+  }
+
+  /// Fetch user profile (convenience wrapper)
+  Future<UserProfile?> getUserProfile(String userId) async {
+    final res = await fetchUserProfileWithStatus(userId);
+    return res.status == ProfileLoadStatus.ok ? res.profile : null;
+  }
+
+  /// Resolve task securely via opaque share token (Phase 5)
+  Future<Map<String, dynamic>> resolveTaskByShareToken(String token) async {
+    final res = await client.rpc(
+      'resolve_task_by_share_token',
+      params: {'p_token': token.trim()},
+    );
+    if (res is Map) {
+      return Map<String, dynamic>.from(res);
+    }
+    return {'authorized': false, 'reason': 'access_denied'};
   }
 
   /// Fetch public profile with strict same-party isolation
@@ -118,6 +167,30 @@ class SupabaseService {
     } catch (e) {
       return null;
     }
+  }
+
+  /// Invoke server-side Permanent Account Deletion Edge Function (Phase 10)
+  Future<Map<String, dynamic>> permanentlyDeleteAccount({
+    required String confirmText,
+    String? transferToUserId,
+  }) async {
+    final res = await client.functions.invoke(
+      'delete-account',
+      body: {
+        'confirmText': confirmText.trim(),
+        if (transferToUserId != null && transferToUserId.isNotEmpty)
+          'transferToUserId': transferToUserId,
+      },
+    );
+
+    if (res.data is Map) {
+      return Map<String, dynamic>.from(res.data as Map);
+    }
+    return {
+      'success': res.status == 200,
+      'status': res.status == 200 ? 'completed' : 'failed',
+      'error': 'Unexpected server response (${res.status})',
+    };
   }
 
   /// Register or update FCM device token
@@ -138,7 +211,6 @@ class SupabaseService {
   /// Sign out
   Future<void> signOut() async {
     if (currentUser != null) {
-      // Clean up device token on logout
       try {
         await client
             .from('device_tokens')

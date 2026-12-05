@@ -12,6 +12,7 @@ import '../../widgets/particle_celebration.dart';
 import '../../widgets/party_glass_card.dart';
 import '../common/announcements_screen.dart';
 import '../common/events_screen.dart';
+import '../common/notifications_screen.dart';
 import '../common/settings_screen.dart';
 import 'member_profile_screen.dart';
 import 'member_team_screen.dart';
@@ -25,6 +26,8 @@ class MemberHomeScreen extends StatefulWidget {
 }
 
 class _MemberHomeScreenState extends State<MemberHomeScreen> {
+  String _selectedTaskFilter = 'all';
+
   @override
   void initState() {
     super.initState();
@@ -40,6 +43,8 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
     final teamProv = Provider.of<TeamProvider>(context, listen: false);
 
     if (auth.userProfile != null) {
+      teamProv.subscribeRealtime(isLeader: false);
+      taskProv.subscribeRealtime(isLeader: false);
       taskProv.fetchTasks(teamId: '', isLeader: false);
       gameProv.loadGamificationData();
       teamProv.loadMemberTeamState();
@@ -56,7 +61,13 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
     final themeProvider = Provider.of<ThemeProvider>(context);
     final partyTheme = themeProvider.currentPartyTheme;
 
-    final pendingTasks = taskProv.tasks;
+    final allTasks = taskProv.tasks;
+    final pendingTasksCount = allTasks
+        .where((t) => t.assignmentStatus == 'pending' || t.assignmentStatus == 'in_progress')
+        .length;
+    final filteredTasks = _selectedTaskFilter == 'all'
+        ? allTasks
+        : allTasks.where((t) => t.assignmentStatus == _selectedTaskFilter).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -67,6 +78,30 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
           ],
         ),
         actions: [
+          Stack(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.notifications_outlined),
+                tooltip: 'அறிவிப்புகள்',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+                ),
+              ),
+              if (teamProv.unreadNotificationCount > 0)
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                    child: Text(
+                      '${teamProv.unreadNotificationCount}',
+                      style: const TextStyle(fontSize: 9, color: Colors.white, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           Stack(
             children: [
               IconButton(
@@ -243,7 +278,7 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${pendingTasks.length}${loc.text('pending_tasks_banner')}',
+                                    '$pendingTasksCount${loc.text('pending_tasks_banner')}',
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 18,
@@ -392,17 +427,43 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                       ),
                       const SizedBox(height: 20),
 
-                      // Pending Tasks List Section
+                      // 5-Section Member Dashboard Tasks Section (Phase 4)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16.0),
                         child: Text(
-                          'செயல்படுத்த வேண்டிய பணிகள்',
+                          'எனது பணிகள் (${allTasks.length})',
                           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                         ),
                       ),
                       const SizedBox(height: 8),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            for (final entry in const {
+                              'all': 'My Assigned',
+                              'pending': 'Pending',
+                              'in_progress': 'In Progress',
+                              'submitted': 'Submitted',
+                              'completed': 'Completed',
+                            }.entries)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(
+                                    '${entry.value} (${entry.key == 'all' ? allTasks.length : allTasks.where((t) => t.assignmentStatus == entry.key).length})',
+                                  ),
+                                  selected: _selectedTaskFilter == entry.key,
+                                  onSelected: (_) => setState(() => _selectedTaskFilter = entry.key),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
 
-                      if (pendingTasks.isEmpty)
+                      if (filteredTasks.isEmpty)
                         Padding(
                           padding: const EdgeInsets.all(32.0),
                           child: Center(
@@ -410,10 +471,12 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                               children: [
                                 const Icon(Icons.celebration_rounded, size: 52, color: Colors.amber),
                                 const SizedBox(height: 10),
-                                const Text(
-                                  'வாழ்த்துகள்! அனைத்து பணிகளும் முடிக்கப்பட்டுவிட்டன.',
+                                Text(
+                                  _selectedTaskFilter == 'all'
+                                      ? 'வாழ்த்துகள்! அனைத்து பணிகளும் முடிக்கப்பட்டுவிட்டன.'
+                                      : 'இந்தப் பிரிவில் பணிகள் இல்லை.',
                                   textAlign: TextAlign.center,
-                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                                 ),
                               ],
                             ),
@@ -423,9 +486,9 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                         ListView.builder(
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
-                          itemCount: pendingTasks.length,
+                          itemCount: filteredTasks.length,
                           itemBuilder: (context, index) {
-                            final task = pendingTasks[index];
+                            final task = filteredTasks[index];
 
                             return PartyGlassCard(
                               onTap: () {
@@ -441,20 +504,40 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: partyTheme.primaryColor.withOpacity(0.1),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          'பணி #${task.taskNumber}',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: partyTheme.primaryColor,
+                                      Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: partyTheme.primaryColor.withOpacity(0.1),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              'பணி #${task.taskNumber}',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                                color: partyTheme.primaryColor,
+                                              ),
+                                            ),
                                           ),
-                                        ),
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: Colors.indigo.shade50,
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              task.assignmentStatus.toUpperCase(),
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.indigo.shade800,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                       Text(
                                         'காலக்கெடு: ${task.deadline.day}/${task.deadline.month} ${task.deadline.hour}:${task.deadline.minute.toString().padLeft(2, '0')}',
@@ -467,6 +550,13 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                                     task.title,
                                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                                   ),
+                                  if (task.leaderName != null) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      'தலைவர்: ${task.leaderName}${task.leaderHandle != null ? ' (@${task.leaderHandle})' : ''}',
+                                      style: TextStyle(fontSize: 12, color: Colors.indigo.shade600),
+                                    ),
+                                  ],
                                   if (task.notes != null) ...[
                                     const SizedBox(height: 6),
                                     Text(

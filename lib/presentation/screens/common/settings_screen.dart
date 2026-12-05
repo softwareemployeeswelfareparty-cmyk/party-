@@ -4,6 +4,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../widgets/account_settings_actions.dart';
 import '../../widgets/disclaimer_banner.dart';
 import '../../widgets/party_glass_card.dart';
 import '../auth/signin_screen.dart';
@@ -125,6 +126,13 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     const Divider(height: 1),
                     ListTile(
+                      leading: const Icon(Icons.alternate_email_rounded),
+                      title: const Text('ஹேண்டில் மாற்றுக (Rename Handle)'),
+                      subtitle: Text('@${auth.userProfile?.handle ?? ''}'),
+                      onTap: () => AccountSettingsActions.showRenameHandleDialog(context),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
                       leading: const Icon(Icons.file_download_outlined),
                       title: Text(loc.text('data_export')),
                       onTap: () {
@@ -132,6 +140,16 @@ class SettingsScreen extends StatelessWidget {
                           const SnackBar(content: Text('தரவு ஏற்றுமதி கோரிக்கை பதிவு செய்யப்பட்டது.')),
                         );
                       },
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.delete_forever_outlined, color: Colors.red),
+                      title: const Text(
+                        'நிரந்தர கணக்கு நீக்கம் (Permanent Delete Account)',
+                        style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text('உங்கள் கணக்கு மற்றும் அனைத்து தரவுகளையும் நிரந்தரமாக நீக்கு'),
+                      onTap: () => AccountSettingsActions.showPermanentDeleteDialog(context),
                     ),
                   ],
                 ),

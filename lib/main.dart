@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
@@ -10,8 +11,11 @@ import 'presentation/providers/gamification_provider.dart';
 import 'presentation/providers/task_provider.dart';
 import 'presentation/providers/team_provider.dart';
 import 'presentation/providers/theme_provider.dart';
+import 'presentation/screens/common/deep_link_task_resolver_screen.dart';
 import 'presentation/screens/splash_screen.dart';
 import 'presentation/widgets/error_boundary.dart';
+
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -65,14 +69,46 @@ void main() async {
   );
 }
 
-class PoliticalPartyApp extends StatelessWidget {
+class PoliticalPartyApp extends StatefulWidget {
   const PoliticalPartyApp({super.key});
+
+  @override
+  State<PoliticalPartyApp> createState() => _PoliticalPartyAppState();
+}
+
+class _PoliticalPartyAppState extends State<PoliticalPartyApp> {
+  StreamSubscription<String>? _deepLinkSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _deepLinkSub = NotificationService.instance.deepLinkStream.listen((token) {
+      final auth = Provider.of<AuthProvider>(context, listen: false);
+      if (auth.isAuthenticated && auth.userProfile != null) {
+        NotificationService.instance.pendingTaskToken = null;
+        rootNavigatorKey.currentState?.push(
+          MaterialPageRoute(
+            builder: (_) => DeepLinkTaskResolverScreen(token: token),
+          ),
+        );
+      }
+      // If not yet logged in, NotificationService.pendingTaskToken stays set
+      // and SplashScreen / OtpVerificationScreen / SignUpScreen will open it post-login.
+    });
+  }
+
+  @override
+  void dispose() {
+    _deepLinkSub?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
 
     return MaterialApp(
+      navigatorKey: rootNavigatorKey,
       title: 'களப்பணி தளம்',
       debugShowCheckedModeBanner: false,
       theme: themeProvider.themeData,

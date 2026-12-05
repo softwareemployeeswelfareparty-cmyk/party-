@@ -11,6 +11,7 @@ import '../../widgets/disclaimer_banner.dart';
 import '../../widgets/party_glass_card.dart';
 import '../common/announcements_screen.dart';
 import '../common/events_screen.dart';
+import '../common/notifications_screen.dart';
 import '../common/settings_screen.dart';
 import 'deputy_management_screen.dart';
 import 'edit_requests_screen.dart';
@@ -44,6 +45,8 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
     if (auth.userProfile != null) {
       final realTeamId = await teamProv.ensureAndLoadLeaderTeam();
       if (realTeamId != null) {
+        teamProv.subscribeRealtime(isLeader: true, teamId: realTeamId);
+        taskProv.subscribeRealtime(isLeader: true, teamId: realTeamId);
         await taskProv.fetchTasks(teamId: realTeamId, isLeader: true);
         await teamProv.fetchEditRequests();
       }
@@ -68,6 +71,30 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
           ],
         ),
         actions: [
+          Stack(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.notifications_outlined),
+                tooltip: 'அறிவிப்புகள்',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+                ),
+              ),
+              if (teamProv.unreadNotificationCount > 0)
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                    child: Text(
+                      '${teamProv.unreadNotificationCount}',
+                      style: const TextStyle(fontSize: 9, color: Colors.white, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           IconButton(
             icon: const Icon(Icons.campaign_outlined),
             onPressed: () => Navigator.of(context).push(
@@ -373,7 +400,11 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                               onTap: () {
                                 Navigator.of(context).push(
                                   MaterialPageRoute(
-                                    builder: (_) => TaskReviewScreen(taskId: task.id, taskTitle: task.title),
+                                    builder: (_) => TaskReviewScreen(
+                                      taskId: task.id,
+                                      taskTitle: task.title,
+                                      shareToken: task.shareToken,
+                                    ),
                                   ),
                                 );
                               },
@@ -454,11 +485,14 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                                         onPressed: () {
                                           final msg = TaskShareHelper.buildWhatsAppMessage(
                                             taskId: task.id,
+                                            shareToken: task.shareToken,
                                             title: task.title,
                                             eventName: task.eventName,
                                             deadline: task.deadline,
                                             platforms: task.platforms,
                                             notes: task.notes,
+                                            externalLink: task.externalLink,
+                                            priority: task.priority,
                                           );
                                           TaskShareHelper.openWhatsAppShare(context, msg);
                                         },

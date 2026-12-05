@@ -1,6 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
-import 'supabase_service.dart';
+import 'package:app_links/app_links.dart';
 
 class NotificationService {
   static NotificationService? _instance;
@@ -8,39 +7,59 @@ class NotificationService {
 
   NotificationService._();
 
+  final AppLinks _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSub;
+
   final _deepLinkStreamController = StreamController<String>.broadcast();
   Stream<String> get deepLinkStream => _deepLinkStreamController.stream;
 
+  /// Preserved pending task token if user opened a deep link before logging in (Phase 5)
+  String? pendingTaskToken;
+
   Future<void> initialize() async {
-    // Channel definitions for Android 8.0+
-    // 1. tasks: "New Task Assignments"
-    // 2. reminders: "Task Deadline Reminders"
-    // 3. announcements: "Team Announcements & Alerts"
-    // 4. events: "Party Events & Rallies"
+    try {
+      final initialUri = await _appLinks.getInitialLink();
+      if (initialUri != null) {
+        handleIncomingDeepLink(initialUri.toString());
+      }
+    } catch (_) {}
+
+    _linkSub?.cancel();
+    _linkSub = _appLinks.uriLinkStream.listen((uri) {
+      handleIncomingDeepLink(uri.toString());
+    }, onError: (_) {});
   }
 
-  void handleIncomingDeepLink(String uri) {
-    _deepLinkStreamController.add(uri);
+  void handleIncomingDeepLink(String url) {
+    final token = extractTaskIdFromDeepLink(url);
+    if (token != null && token.isNotEmpty) {
+      pendingTaskToken = token;
+      _deepLinkStreamController.add(token);
+    }
   }
 
-  /// Parses task ID from deep link (e.g., tvktracker://task/1234 or https://partytask.tn/task/1234)
+  /// Parses opaque share token or task identifier from deep link
+  /// e.g. tvktracker://task/<share_token> or https://partytask.tn/task/<share_token>
   static String? extractTaskIdFromDeepLink(String url) {
     try {
-      final uri = Uri.parse(url);
+      final uri = Uri.parse(url.trim());
       if (uri.pathSegments.contains('task')) {
         final idx = uri.pathSegments.indexOf('task');
-        if (idx + 1 < uri.pathSegments.length) {
+        if (idx + 1 < uri.pathSegments.length && uri.pathSegments[idx + 1].isNotEmpty) {
           return uri.pathSegments[idx + 1];
         }
       }
       if (uri.host == 'task') {
-        return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
+        return uri.pathSegments.isNotEmpty && uri.pathSegments.first.isNotEmpty
+            ? uri.pathSegments.first
+            : null;
       }
     } catch (_) {}
     return null;
   }
 
   void dispose() {
+    _linkSub?.cancel();
     _deepLinkStreamController.close();
   }
 }

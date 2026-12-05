@@ -23,6 +23,7 @@ class UserProfile {
   final String? quietHoursEnd;
   final bool notificationsEnabled;
   final String status;
+  final String accountStatus; // 'active', 'deleting', 'suspended'
   final DateTime? deletedAt;
   final DateTime createdAt;
 
@@ -51,11 +52,51 @@ class UserProfile {
     this.quietHoursEnd,
     this.notificationsEnabled = true,
     this.status = 'active',
+    this.accountStatus = 'active',
     this.deletedAt,
     required this.createdAt,
   });
 
   bool get isLeader => role == 'leader';
+  bool get isAccountActive => accountStatus == 'active' && deletedAt == null && status != 'removed';
+
+  UserProfile copyWith({
+    String? handle,
+    String? role,
+    String? fullName,
+    String? accountStatus,
+    bool? showPublicProfile,
+  }) {
+    return UserProfile(
+      id: id,
+      partyId: partyId,
+      partyCode: partyCode,
+      role: role ?? this.role,
+      handle: handle ?? this.handle,
+      fullName: fullName ?? this.fullName,
+      photoUrl: photoUrl,
+      district: district,
+      constituency: constituency,
+      ward: ward,
+      partyPosition: partyPosition,
+      phone: phone,
+      address: address,
+      socialLinks: socialLinks,
+      consentLeaderView: consentLeaderView,
+      showPublicProfile: showPublicProfile ?? this.showPublicProfile,
+      isVerified: isVerified,
+      preferredLanguage: preferredLanguage,
+      reduceAnimations: reduceAnimations,
+      largeTextEnabled: largeTextEnabled,
+      quietHoursStart: quietHoursStart,
+      quietHoursEnd: quietHoursEnd,
+      notificationsEnabled: notificationsEnabled,
+      status: status,
+      accountStatus: accountStatus ?? this.accountStatus,
+      deletedAt: deletedAt,
+      createdAt: createdAt,
+    );
+  }
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     String? resolvedPartyCode = json['party_code'] as String?;
@@ -87,6 +128,7 @@ class UserProfile {
       quietHoursEnd: json['quiet_hours_end'] as String?,
       notificationsEnabled: json['notifications_enabled'] as bool? ?? true,
       status: json['status'] as String? ?? 'active',
+      accountStatus: json['account_status'] as String? ?? 'active',
       deletedAt: json['deleted_at'] != null ? DateTime.parse(json['deleted_at']) : null,
       createdAt: json['created_at'] != null ? DateTime.parse(json['created_at']) : DateTime.now(),
     );

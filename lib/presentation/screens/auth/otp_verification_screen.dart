@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/services/notification_service.dart';
+import '../../../core/services/supabase_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../common/deep_link_task_resolver_screen.dart';
 import '../leader/leader_dashboard_screen.dart';
 import '../member/member_home_screen.dart';
 import 'signup_screen.dart';
@@ -95,6 +98,19 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     final success = await auth.verifyOtp(code);
 
     if (success && mounted) {
+      if (auth.profileLoadStatus == ProfileLoadStatus.error) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('சுயவிவரத்தை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.'),
+            action: SnackBarAction(
+              label: 'Retry',
+              onPressed: () => auth.loadCurrentUserProfile(),
+            ),
+          ),
+        );
+        return;
+      }
+
       if (widget.isSignUp) {
         // Return true to SignUpScreen to complete profile
         Navigator.of(context).pop(true);
@@ -110,15 +126,19 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
           themeProvider.setPartyCode(auth.userProfile!.partyCode!);
         }
 
-        if (auth.userProfile!.isLeader) {
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const LeaderDashboardScreen()),
-            (route) => false,
-          );
-        } else {
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const MemberHomeScreen()),
-            (route) => false,
+        final pendingToken = NotificationService.instance.pendingTaskToken;
+        NotificationService.instance.pendingTaskToken = null;
+
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(
+            builder: (_) => auth.userProfile!.isLeader ? const LeaderDashboardScreen() : const MemberHomeScreen(),
+          ),
+          (route) => false,
+        );
+
+        if (pendingToken != null && pendingToken.isNotEmpty) {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => DeepLinkTaskResolverScreen(token: pendingToken)),
           );
         }
       }

@@ -14,8 +14,10 @@ class TeamProvider extends ChangeNotifier {
   List<Map<String, dynamic>> _outgoingRequests = [];
   List<Map<String, dynamic>> _groups = [];
   List<Map<String, dynamic>> _connectionHistory = [];
+  List<Map<String, dynamic>> _notifications = [];
   Map<String, dynamic> _historyStats = {'total_events': 0, 'accepted_count': 0, 'pending_count': 0};
   Map<String, dynamic>? _memberCurrentTeam;
+  RealtimeChannel? _teamRealtimeChannel;
   bool _isLoading = false;
   String? _errorMessage;
 
@@ -27,6 +29,8 @@ class TeamProvider extends ChangeNotifier {
   List<Map<String, dynamic>> get outgoingRequests => _outgoingRequests;
   List<Map<String, dynamic>> get groups => _groups;
   List<Map<String, dynamic>> get connectionHistory => _connectionHistory;
+  List<Map<String, dynamic>> get notifications => _notifications;
+  int get unreadNotificationCount => _notifications.where((n) => n['is_read'] != true).length;
   Map<String, dynamic> get historyStats => _historyStats;
   Map<String, dynamic>? get memberCurrentTeam => _memberCurrentTeam;
   bool get isLoading => _isLoading;
@@ -462,5 +466,121 @@ class TeamProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  /// Fetch user's in-app notifications
+  Future<void> fetchNotifications() async {
+    final user = _supabase.currentUser;
+    if (user == null) return;
+    try {
+      final res = await _supabase.client
+          .from('notifications')
+          .select()
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false)
+          .limit(50);
+      _notifications = (res as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Mark all notifications as read
+  Future<void> markAllNotificationsRead() async {
+    final user = _supabase.currentUser;
+    if (user == null) return;
+    try {
+      await _supabase.client
+          .from('notifications')
+          .update({'is_read': true})
+          .eq('user_id', user.id)
+          .eq('is_read', false);
+      for (final n in _notifications) {
+        n['is_read'] = true;
+      }
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Authorized ownership transfer by Team Leader (Phase 10D)
+  Future<bool> transferLeadership(String newLeaderId) async {
+    if (_team == null) return false;
+    _errorMessage = null;
+    try {
+      await _supabase.client.rpc('transfer_team_leadership', params: {
+        'p_team_id': _team!.id,
+        'p_new_leader_id': newLeaderId,
+      });
+      await loadTeamData(_team!.id);
+      return true;
+    } catch (e) {
+      _errorMessage = _extractPgError(e);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Subscribe to Supabase Realtime updates for Friend Requests, Team Memberships & Notifications (Phase 2 & 6)
+  void subscribeRealtime({required bool isLeader, String? teamId}) {
+    final user = _supabase.currentUser;
+    if (user == null) return;
+
+    unsubscribeRealtime();
+    final channel = _supabase.client.channel('team_realtime_${user.id}');
+
+    channel
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'team_invites_requests',
+          callback: (_) async {
+            await fetchInvitesAndRequests();
+            await fetchConnectionHistory();
+            if (isLeader && teamId != null) {
+              await loadTeamData(teamId);
+            } else if (!isLeader) {
+              await loadMemberTeamState();
+            }
+          },
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'team_members',
+          callback: (_) async {
+            if (isLeader && teamId != null) {
+              await loadTeamData(teamId);
+            } else if (!isLeader) {
+              await loadMemberTeamState();
+            }
+          },
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'notifications',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: user.id,
+          ),
+          callback: (_) => fetchNotifications(),
+        )
+        .subscribe();
+
+    _teamRealtimeChannel = channel;
+    fetchNotifications();
+  }
+
+  void unsubscribeRealtime() {
+    if (_teamRealtimeChannel != null) {
+      _supabase.client.removeChannel(_teamRealtimeChannel!);
+      _teamRealtimeChannel = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    unsubscribeRealtime();
+    super.dispose();
   }
 }

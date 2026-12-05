@@ -2,19 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/services/storage_service.dart';
 import '../../../core/utils/task_share_helper.dart';
 import '../../providers/task_provider.dart';
+import '../../providers/team_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/party_glass_card.dart';
 
 class TaskReviewScreen extends StatefulWidget {
   final String taskId;
   final String taskTitle;
+  final String? shareToken;
 
   const TaskReviewScreen({
     super.key,
     required this.taskId,
     required this.taskTitle,
+    this.shareToken,
   });
 
   @override
@@ -54,6 +58,84 @@ class _TaskReviewScreenState extends State<TaskReviewScreen> {
       });
       taskProv.fetchTaskSubmissions(widget.taskId);
     }
+  }
+
+  void _openAttachment(String filePath) async {
+    final signed = await StorageService.instance.getSignedUrl(filePath);
+    if (signed == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('கோப்பைத் திறக்க முடியவில்லை.')),
+        );
+      }
+      return;
+    }
+    _openLink(signed);
+  }
+
+  void _showReassignDialog(String assignmentId) {
+    final teamProv = Provider.of<TeamProvider>(context, listen: false);
+    final activeMembers = teamProv.members;
+    if (activeMembers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('மாற்றம் செய்ய செயலில் உள்ள உறுப்பினர்கள் இல்லை.')),
+      );
+      return;
+    }
+    String selectedMemberId = activeMembers.first.memberId;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('பணியை வேறு உறுப்பினருக்கு ஒதுக்கு'),
+          content: DropdownButtonFormField<String>(
+            value: selectedMemberId,
+            isExpanded: true,
+            items: activeMembers.map((m) {
+              return DropdownMenuItem(
+                value: m.memberId,
+                child: Text('${m.fullName} (@${m.handle})'),
+              );
+            }).toList(),
+            onChanged: (v) {
+              if (v != null) setDialogState(() => selectedMemberId = v);
+            },
+            decoration: const InputDecoration(
+              labelText: 'புதிய உறுப்பினர்',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('ரத்து'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final taskProv = Provider.of<TaskProvider>(context, listen: false);
+                Navigator.of(ctx).pop();
+                final ok = await taskProv.reassignTaskAssignment(
+                  taskId: widget.taskId,
+                  assignmentId: assignmentId,
+                  newMemberId: selectedMemberId,
+                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(ok
+                          ? 'பணி வெற்றிகரமாக மாற்றப்பட்டது.'
+                          : (taskProv.errorMessage ?? 'பணி மாற்ற முடியவில்லை.')),
+                    ),
+                  );
+                }
+              },
+              child: const Text('ஒதுக்கு'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showRejectDialog(String submissionId) {
@@ -108,7 +190,10 @@ class _TaskReviewScreenState extends State<TaskReviewScreen> {
             icon: const Icon(Icons.share_rounded),
             tooltip: 'WhatsApp-ல் பகிர் (Share)',
             onPressed: () {
-              final deepLink = TaskShareHelper.buildDeepLink(widget.taskId);
+              final deepLink = TaskShareHelper.buildDeepLink(
+                widget.taskId,
+                shareToken: widget.shareToken,
+              );
               final msg = '📢 *களப்பணி:* ${widget.taskTitle}\n🔗 $deepLink';
               TaskShareHelper.openWhatsAppShare(context, msg);
             },
@@ -133,134 +218,235 @@ class _TaskReviewScreenState extends State<TaskReviewScreen> {
       body: SafeArea(
         child: taskProv.isLoading
             ? const Center(child: CircularProgressIndicator())
-            : taskProv.currentSubmissions.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.inbox_outlined, size: 56, color: Colors.grey.shade400),
-                        const SizedBox(height: 12),
-                        const Text('இன்னும் சமர்ப்பிப்புகள் வரவில்லை'),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    itemCount: taskProv.currentSubmissions.length,
-                    itemBuilder: (context, index) {
-                      final sub = taskProv.currentSubmissions[index];
-                      final isSelected = _selectedSubmissionIds.contains(sub.id);
-
-                      return PartyGlassCard(
+            : RefreshIndicator(
+                onRefresh: () => taskProv.fetchTaskSubmissions(widget.taskId),
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  children: [
+                    // Assigned Members Progress & Deleted Member Reassignment (Phase 6 & 10C)
+                    if (taskProv.currentTaskProgress.isNotEmpty)
+                      PartyGlassCard(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                if (sub.status == 'pending')
-                                  Checkbox(
-                                    value: isSelected,
-                                    onChanged: (val) {
-                                      setState(() {
-                                        if (val == true) {
-                                          _selectedSubmissionIds.add(sub.id);
-                                        } else {
-                                          _selectedSubmissionIds.remove(sub.id);
-                                        }
-                                      });
-                                    },
-                                  ),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        sub.memberName ?? 'கள உறுப்பினர்',
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                                      ),
-                                      Text(
-                                        '@${sub.memberHandle ?? 'member'} &bull; ${sub.platform.toUpperCase()}',
-                                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                _buildStatusBadge(sub.status),
-                              ],
+                            const Text(
+                              'உறுப்பினர் பணி நிலை (Member Progress)',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                             ),
-                            const Divider(height: 16),
-
-                            // Post Link Preview or WhatsApp status
-                            if (sub.platform == 'whatsapp') ...[
-                              Row(
-                                children: [
-                                  const Icon(Icons.check_circle, color: Colors.green, size: 20),
-                                  const SizedBox(width: 8),
-                                  Text(loc.text('whatsapp_shared_tick'), style: const TextStyle(fontWeight: FontWeight.w600)),
-                                ],
-                              ),
-                            ] else if (sub.postLink != null) ...[
-                              InkWell(
-                                onTap: () => _openLink(sub.postLink),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                  decoration: BoxDecoration(
-                                    color: Colors.blue.shade50,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(Icons.link_rounded, color: Colors.blue, size: 18),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          sub.postLink!,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold, fontSize: 13),
-                                        ),
-                                      ),
-                                      const Icon(Icons.open_in_new_rounded, size: 16, color: Colors.blue),
-                                    ],
+                            const SizedBox(height: 8),
+                            ...taskProv.currentTaskProgress.map((p) {
+                              final needsReassign = p['requires_reassignment'] == true;
+                              final status = p['status']?.toString() ?? 'pending';
+                              final name = p['member_name']?.toString() ?? 'Removed Member';
+                              final handle = p['member_handle']?.toString();
+                              final notes = p['progress_notes']?.toString();
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: needsReassign ? Colors.red.shade50 : Colors.grey.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: needsReassign ? Colors.red.shade200 : Colors.grey.shade200,
                                   ),
                                 ),
-                              ),
-                            ],
-
-                            if (sub.status == 'rejected' && sub.rejectionReason != null) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                'நிராகரிப்பு காரணம்: ${sub.rejectionReason}',
-                                style: const TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.bold),
-                              ),
-                            ],
-
-                            // Actions for pending submissions
-                            if (sub.status == 'pending') ...[
-                              const SizedBox(height: 12),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  TextButton.icon(
-                                    onPressed: () => _showRejectDialog(sub.id),
-                                    icon: const Icon(Icons.close, color: Colors.red),
-                                    label: Text(loc.text('reject'), style: const TextStyle(color: Colors.red)),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  ElevatedButton.icon(
-                                    onPressed: () => taskProv.approveSubmission(sub.id),
-                                    icon: const Icon(Icons.check),
-                                    label: const Text('ஒப்புதல் அளி'),
-                                    style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
-                                  ),
-                                ],
-                              ),
-                            ],
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            needsReassign
+                                                ? 'முன்னாள் உறுப்பினர் • Reassignment Required'
+                                                : '$name ${handle != null ? '(@$handle)' : ''}',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 13,
+                                              color: needsReassign ? Colors.red.shade800 : Colors.black87,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'நிலை: ${status.toUpperCase()}${notes != null && notes.isNotEmpty ? ' — $notes' : ''}',
+                                            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (needsReassign && p['assignment_id'] != null)
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: Colors.red.shade700,
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        ),
+                                        onPressed: () => _showReassignDialog(p['assignment_id'].toString()),
+                                        child: const Text('மாற்று', style: TextStyle(fontSize: 12, color: Colors.white)),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            }),
                           ],
                         ),
-                      );
-                    },
-                  ),
+                      ),
+
+                    // Private Storage Attachments Viewer (Phase 7)
+                    if (taskProv.currentTaskAttachments.isNotEmpty)
+                      PartyGlassCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'இணைக்கப்பட்ட கோப்புகள் (Media Attachments)',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: taskProv.currentTaskAttachments.map((att) {
+                                final isVid = att.mediaType == 'video';
+                                return OutlinedButton.icon(
+                                  onPressed: () => _openAttachment(att.filePath),
+                                  icon: Icon(isVid ? Icons.videocam_rounded : Icons.image_rounded, size: 18),
+                                  label: Text(att.fileName.isNotEmpty ? att.fileName : (isVid ? 'Video' : 'Image')),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    if (taskProv.currentSubmissions.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(36.0),
+                        child: Center(
+                          child: Column(
+                            children: [
+                              Icon(Icons.inbox_outlined, size: 56, color: Colors.grey.shade400),
+                              const SizedBox(height: 12),
+                              const Text('இன்னும் சமர்ப்பிப்புகள் வரவில்லை'),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      ...taskProv.currentSubmissions.map((sub) {
+                        final isSelected = _selectedSubmissionIds.contains(sub.id);
+
+                        return PartyGlassCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  if (sub.status == 'pending')
+                                    Checkbox(
+                                      value: isSelected,
+                                      onChanged: (val) {
+                                        setState(() {
+                                          if (val == true) {
+                                            _selectedSubmissionIds.add(sub.id);
+                                          } else {
+                                            _selectedSubmissionIds.remove(sub.id);
+                                          }
+                                        });
+                                      },
+                                    ),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          sub.memberName ?? 'கள உறுப்பினர்',
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                        ),
+                                        Text(
+                                          '@${sub.memberHandle ?? 'member'} • ${sub.platform.toUpperCase()}',
+                                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  _buildStatusBadge(sub.status),
+                                ],
+                              ),
+                              const Divider(height: 16),
+
+                              // Post Link Preview or WhatsApp status
+                              if (sub.platform == 'whatsapp') ...[
+                                Row(
+                                  children: [
+                                    const Icon(Icons.check_circle, color: Colors.green, size: 20),
+                                    const SizedBox(width: 8),
+                                    Text(loc.text('whatsapp_shared_tick'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                              ] else if (sub.postLink != null) ...[
+                                InkWell(
+                                  onTap: () => _openLink(sub.postLink),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.blue.shade50,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.link_rounded, color: Colors.blue, size: 18),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            sub.postLink!,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold, fontSize: 13),
+                                          ),
+                                        ),
+                                        const Icon(Icons.open_in_new_rounded, size: 16, color: Colors.blue),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+
+                              if (sub.status == 'rejected' && sub.rejectionReason != null) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  'நிராகரிப்பு காரணம்: ${sub.rejectionReason}',
+                                  style: const TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+
+                              // Actions for pending submissions
+                              if (sub.status == 'pending') ...[
+                                const SizedBox(height: 12),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    TextButton.icon(
+                                      onPressed: () => _showRejectDialog(sub.id),
+                                      icon: const Icon(Icons.close, color: Colors.red),
+                                      label: Text(loc.text('reject'), style: const TextStyle(color: Colors.red)),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    ElevatedButton.icon(
+                                      onPressed: () => taskProv.approveSubmission(sub.id),
+                                      icon: const Icon(Icons.check),
+                                      label: const Text('ஒப்புதல் அளி'),
+                                      style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      }),
+                  ],
+                ),
+              ),
       ),
     );
   }

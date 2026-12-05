@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/services/notification_service.dart';
+import '../../core/services/supabase_service.dart';
 import '../providers/auth_provider.dart';
 import '../providers/theme_provider.dart';
 import 'auth/signin_screen.dart';
+import 'auth/signup_screen.dart';
+import 'common/deep_link_task_resolver_screen.dart';
 import 'language_selection_screen.dart';
 import 'leader/leader_dashboard_screen.dart';
 import 'member/member_home_screen.dart';
@@ -20,6 +24,8 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   late AnimationController _animController;
   late Animation<double> _fadeAnimation;
   late Animation<double> _scaleAnimation;
+  bool _hasLoadError = false;
+  bool _isRetrying = false;
 
   @override
   void initState() {
@@ -57,29 +63,55 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     }
 
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    await authProvider.loadCurrentUserProfile();
+    final status = await authProvider.loadCurrentUserProfile();
 
     if (!mounted) return;
 
-    if (authProvider.userProfile != null) {
+    if (status == ProfileLoadStatus.error) {
+      setState(() {
+        _hasLoadError = true;
+        _isRetrying = false;
+      });
+      return;
+    }
+
+    if (status == ProfileLoadStatus.ok && authProvider.userProfile != null) {
       final user = authProvider.userProfile!;
       // Set active party theme using party code (fallback to TVK if unavailable)
       Provider.of<ThemeProvider>(context, listen: false).setPartyCode(user.partyCode ?? 'TVK');
 
-      if (user.isLeader) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const LeaderDashboardScreen()),
-        );
-      } else {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const MemberHomeScreen()),
+      final pendingToken = NotificationService.instance.pendingTaskToken;
+      NotificationService.instance.pendingTaskToken = null;
+
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => user.isLeader ? const LeaderDashboardScreen() : const MemberHomeScreen(),
+        ),
+      );
+
+      if (pendingToken != null && pendingToken.isNotEmpty) {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => DeepLinkTaskResolverScreen(token: pendingToken)),
         );
       }
+    } else if (status == ProfileLoadStatus.notFound && authProvider.isAuthenticated) {
+      // First-time signup (or fresh re-signup after deletion) missing profile row
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const SignUpScreen(skipEmailOtp: true)),
+      );
     } else {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const SignInScreen()),
       );
     }
+  }
+
+  Future<void> _retryProfileLoad() async {
+    setState(() {
+      _isRetrying = true;
+      _hasLoadError = false;
+    });
+    await _checkInitialNavigation();
   }
 
   @override
@@ -163,7 +195,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: const Text(
-                        'சுயாதீன களப்பணி தளம் &bull; Independent Platform',
+                        'சுயாதீன களப்பணி தளம் • Independent Platform',
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.white,
@@ -175,9 +207,49 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                 ),
               ),
               const Spacer(),
-              const CircularProgressIndicator(
-                valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
-              ),
+              if (_hasLoadError) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'சுயவிவரத்தை ஏற்ற முடியவில்லை. இணைய இணைப்பைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.\nFailed to load profile. Please check your connection and retry.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white, fontSize: 13),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: partyTheme.primaryColor,
+                            ),
+                            onPressed: _isRetrying ? null : _retryProfileLoad,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('மீண்டும் முயற்சி / Retry'),
+                          ),
+                          const SizedBox(width: 10),
+                          TextButton(
+                            onPressed: () async {
+                              await Provider.of<AuthProvider>(context, listen: false).signOut();
+                              if (!context.mounted) return;
+                              Navigator.of(context).pushReplacement(
+                                MaterialPageRoute(builder: (_) => const SignInScreen()),
+                              );
+                            },
+                            child: const Text('Sign Out', style: TextStyle(color: Colors.white70)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ] else
+                const CircularProgressIndicator(
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
+                ),
               const SizedBox(height: 36),
             ],
           ),

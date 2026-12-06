@@ -690,11 +690,13 @@ ALTER TABLE public.user_badges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.points_ledger ENABLE ROW LEVEL SECURITY;
 
 -- 5.1 Parties RLS
+DROP POLICY IF EXISTS "Parties are viewable by all authenticated users" ON public.parties;
 CREATE POLICY "Parties are viewable by all authenticated users"
 ON public.parties FOR SELECT TO authenticated
 USING (true);
 
 -- 5.2 Profiles RLS
+DROP POLICY IF EXISTS "Users can view own profile or same-party profiles" ON public.profiles;
 CREATE POLICY "Users can view own profile or same-party profiles"
 ON public.profiles FOR SELECT TO authenticated
 USING (
@@ -702,19 +704,23 @@ USING (
     OR (party_id = public.get_auth_user_party_id() AND deleted_at IS NULL)
 );
 
+DROP POLICY IF EXISTS "Users can insert own profile upon signup" ON public.profiles;
 CREATE POLICY "Users can insert own profile upon signup"
 ON public.profiles FOR INSERT TO authenticated
 WITH CHECK (id = auth.uid());
 
+DROP POLICY IF EXISTS "Users can update own non-sensitive profile fields" ON public.profiles;
 CREATE POLICY "Users can update own non-sensitive profile fields"
 ON public.profiles FOR UPDATE TO authenticated
 USING (id = auth.uid());
 
 -- 5.3 Teams RLS
+DROP POLICY IF EXISTS "Users can view teams of their same party" ON public.teams;
 CREATE POLICY "Users can view teams of their same party"
 ON public.teams FOR SELECT TO authenticated
 USING (party_id = public.get_auth_user_party_id() AND deleted_at IS NULL);
 
+DROP POLICY IF EXISTS "Leaders can create teams for their party" ON public.teams;
 CREATE POLICY "Leaders can create teams for their party"
 ON public.teams FOR INSERT TO authenticated
 WITH CHECK (
@@ -722,6 +728,7 @@ WITH CHECK (
     AND party_id = public.get_auth_user_party_id()
 );
 
+DROP POLICY IF EXISTS "Leader or Deputy can update team" ON public.teams;
 CREATE POLICY "Leader or Deputy can update team"
 ON public.teams FOR UPDATE TO authenticated
 USING (
@@ -730,6 +737,7 @@ USING (
 );
 
 -- 5.4 Team Members RLS
+DROP POLICY IF EXISTS "Members and leaders of same team can view membership" ON public.team_members;
 CREATE POLICY "Members and leaders of same team can view membership"
 ON public.team_members FOR SELECT TO authenticated
 USING (
@@ -740,6 +748,7 @@ USING (
     )
 );
 
+DROP POLICY IF EXISTS "Team leader can manage team members" ON public.team_members;
 CREATE POLICY "Team leader can manage team members"
 ON public.team_members FOR ALL TO authenticated
 USING (
@@ -750,11 +759,13 @@ USING (
     )
 );
 
+DROP POLICY IF EXISTS "Member can leave team" ON public.team_members;
 CREATE POLICY "Member can leave team"
 ON public.team_members FOR DELETE TO authenticated
 USING (member_id = auth.uid());
 
 -- 5.5 Tasks RLS
+DROP POLICY IF EXISTS "Users can view tasks assigned to them or tasks in their team if leader/deputy" ON public.tasks;
 CREATE POLICY "Users can view tasks assigned to them or tasks in their team if leader/deputy"
 ON public.tasks FOR SELECT TO authenticated
 USING (
@@ -767,14 +778,17 @@ USING (
     )
 );
 
+DROP POLICY IF EXISTS "Leader or Deputy can insert tasks" ON public.tasks;
 CREATE POLICY "Leader or Deputy can insert tasks"
 ON public.tasks FOR INSERT TO authenticated
 WITH CHECK (public.can_manage_team_tasks(team_id, auth.uid()));
 
+DROP POLICY IF EXISTS "Leader or Deputy can update tasks" ON public.tasks;
 CREATE POLICY "Leader or Deputy can update tasks"
 ON public.tasks FOR UPDATE TO authenticated
 USING (public.can_manage_team_tasks(team_id, auth.uid()));
 
+DROP POLICY IF EXISTS "Leader can delete tasks" ON public.tasks;
 CREATE POLICY "Leader can delete tasks"
 ON public.tasks FOR DELETE TO authenticated
 USING (
@@ -782,6 +796,7 @@ USING (
 );
 
 -- 5.6 Task Assignments RLS
+DROP POLICY IF EXISTS "Users can view assignments for their team" ON public.task_assignments;
 CREATE POLICY "Users can view assignments for their team"
 ON public.task_assignments FOR SELECT TO authenticated
 USING (
@@ -792,6 +807,7 @@ USING (
     )
 );
 
+DROP POLICY IF EXISTS "Leader or Deputy can assign tasks" ON public.task_assignments;
 CREATE POLICY "Leader or Deputy can assign tasks"
 ON public.task_assignments FOR ALL TO authenticated
 USING (
@@ -803,6 +819,7 @@ USING (
 );
 
 -- 5.7 Task Submissions RLS
+DROP POLICY IF EXISTS "Members can view own submissions; leaders/deputies can view team submissions" ON public.task_submissions;
 CREATE POLICY "Members can view own submissions; leaders/deputies can view team submissions"
 ON public.task_submissions FOR SELECT TO authenticated
 USING (
@@ -813,6 +830,7 @@ USING (
     )
 );
 
+DROP POLICY IF EXISTS "Assigned members can submit their tasks" ON public.task_submissions;
 CREATE POLICY "Assigned members can submit their tasks"
 ON public.task_submissions FOR INSERT TO authenticated
 WITH CHECK (
@@ -822,6 +840,7 @@ WITH CHECK (
     )
 );
 
+DROP POLICY IF EXISTS "Members can edit pending submissions; leaders/deputies can approve/reject" ON public.task_submissions;
 CREATE POLICY "Members can edit pending submissions; leaders/deputies can approve/reject"
 ON public.task_submissions FOR UPDATE TO authenticated
 USING (
@@ -834,12 +853,14 @@ USING (
 );
 
 -- 5.8 Device Tokens RLS
+DROP POLICY IF EXISTS "Users can manage their own device tokens" ON public.device_tokens;
 CREATE POLICY "Users can manage their own device tokens"
 ON public.device_tokens FOR ALL TO authenticated
 USING (user_id = auth.uid())
 WITH CHECK (user_id = auth.uid());
 
 -- 5.9 Audit Logs RLS
+DROP POLICY IF EXISTS "Leaders can view audit logs for their team" ON public.audit_logs;
 CREATE POLICY "Leaders can view audit logs for their team"
 ON public.audit_logs FOR SELECT TO authenticated
 USING (

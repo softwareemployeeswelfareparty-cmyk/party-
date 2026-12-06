@@ -323,7 +323,10 @@ class AuthProvider extends ChangeNotifier {
       _errorMessage = 'இந்த கணக்கு நிரந்தரமாக நீக்கப்பட்டுவிட்டது. அணுகல் முடக்கப்பட்டுள்ளது.';
       await _supabase.signOut();
     } else if (result.status == ProfileLoadStatus.error) {
-      _errorMessage = 'சுயவிவரத்தை ஏற்றுவதில் பிழை. மீண்டும் முயற்சிக்கவும்.';
+      final detail = result.errorMessage;
+      _errorMessage = (detail != null && detail.isNotEmpty)
+          ? 'சுயவிவரத்தை ஏற்றுவதில் பிழை: $detail'
+          : 'சுயவிவரத்தை ஏற்றுவதில் பிழை. மீண்டும் முயற்சிக்கவும்.';
     } else {
       _userProfile = null;
     }

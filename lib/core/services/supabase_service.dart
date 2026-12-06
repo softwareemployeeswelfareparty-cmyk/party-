@@ -112,7 +112,9 @@ class SupabaseService {
   }
 
   /// Fetch user profile with status discrimination (avoids showing Create Handle on network error)
+  /// Includes RPC & plain-select fallbacks to avoid RLS join/recursion blockers.
   Future<ProfileFetchResult> fetchUserProfileWithStatus(String userId) async {
+    Object? primaryError;
     try {
       final data = await client
           .from('profiles')
@@ -128,9 +130,47 @@ class SupabaseService {
       }
       return ProfileFetchResult(status: ProfileLoadStatus.ok, profile: profile);
     } catch (e) {
+      primaryError = e;
+    }
+
+    // Fallback 1: SECURITY DEFINER get_my_profile() RPC (bypasses any RLS recursion or join error)
+    try {
+      final rpcRes = await client.rpc('get_my_profile');
+      if (rpcRes == null) {
+        return const ProfileFetchResult(status: ProfileLoadStatus.notFound);
+      }
+      if (rpcRes is Map) {
+        final profile = UserProfile.fromJson(Map<String, dynamic>.from(rpcRes));
+        if (!profile.isAccountActive) {
+          return ProfileFetchResult(status: ProfileLoadStatus.revoked, profile: profile);
+        }
+        return ProfileFetchResult(status: ProfileLoadStatus.ok, profile: profile);
+      }
+    } catch (_) {}
+
+    // Fallback 2: Plain select without parties relation join
+    try {
+      final plainData = await client
+          .from('profiles')
+          .select()
+          .eq('id', userId)
+          .maybeSingle();
+      if (plainData == null) {
+        return const ProfileFetchResult(status: ProfileLoadStatus.notFound);
+      }
+      final profile = UserProfile.fromJson(plainData);
+      if (!profile.isAccountActive) {
+        return ProfileFetchResult(status: ProfileLoadStatus.revoked, profile: profile);
+      }
+      return ProfileFetchResult(status: ProfileLoadStatus.ok, profile: profile);
+    } catch (e2) {
+      final errObj = primaryError;
+      final details = errObj is PostgrestException
+          ? '${errObj.code ?? 'DB'}: ${errObj.message}'
+          : '${errObj.toString()} | $e2';
       return ProfileFetchResult(
         status: ProfileLoadStatus.error,
-        errorMessage: e.toString(),
+        errorMessage: details,
       );
     }
   }

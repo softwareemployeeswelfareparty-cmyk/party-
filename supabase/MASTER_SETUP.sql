@@ -407,6 +407,8 @@ CREATE OR REPLACE FUNCTION public.is_deputy_active(p_team_id UUID, p_user_id UUI
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 STABLE
+SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
     v_active BOOLEAN;
@@ -427,6 +429,8 @@ CREATE OR REPLACE FUNCTION public.can_manage_team_tasks(p_team_id UUID, p_user_i
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 STABLE
+SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
     v_can BOOLEAN;
@@ -440,11 +444,13 @@ BEGIN
 END;
 $$;
 
--- 4.4 Get User's Active Party ID
+-- 4.4 Get User's Active Party ID (SECURITY DEFINER prevents infinite RLS recursion on profiles!)
 CREATE OR REPLACE FUNCTION public.get_auth_user_party_id()
 RETURNS UUID
 LANGUAGE sql
 STABLE
+SECURITY DEFINER
+SET search_path = public
 AS $$
     SELECT party_id FROM public.profiles WHERE id = auth.uid();
 $$;
@@ -3355,6 +3361,44 @@ BEGIN
     END LOOP;
 END $$;
 
+-- 13. FIX RLS RECURSION & SAFE SELF-PROFILE RPC
+CREATE OR REPLACE FUNCTION public.get_auth_user_party_id()
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT party_id FROM public.profiles WHERE id = auth.uid();
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_my_profile()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_result JSONB;
+BEGIN
+    IF v_uid IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT to_jsonb(p.*) || jsonb_build_object('party_code', pt.code)
+    INTO v_result
+    FROM public.profiles p
+    LEFT JOIN public.parties pt ON pt.id = p.party_id
+    WHERE p.id = v_uid;
+
+    RETURN v_result;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_auth_user_party_id() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_my_profile() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.is_active_account(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.can_access_task(UUID, UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rename_my_handle(TEXT) TO authenticated;

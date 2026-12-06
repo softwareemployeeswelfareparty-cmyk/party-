@@ -1070,6 +1070,66 @@ BEGIN
     END LOOP;
 END $$;
 
+-- 13. FIX RLS RECURSION & SAFE SELF-PROFILE RPC
+CREATE OR REPLACE FUNCTION public.get_auth_user_party_id()
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT party_id FROM public.profiles WHERE id = auth.uid();
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_deputy_active(p_team_id UUID, p_user_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_active BOOLEAN;
+BEGIN
+    SELECT EXISTS (
+        SELECT 1 FROM public.teams
+        WHERE id = p_team_id
+        AND deputy_id = p_user_id
+        AND (deputy_active_from IS NULL OR NOW() >= deputy_active_from)
+        AND (deputy_active_until IS NULL OR NOW() <= deputy_active_until)
+    ) INTO v_active;
+    RETURN v_active;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_my_profile()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_result JSONB;
+BEGIN
+    IF v_uid IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT to_jsonb(p.*) || jsonb_build_object('party_code', pt.code)
+    INTO v_result
+    FROM public.profiles p
+    LEFT JOIN public.parties pt ON pt.id = p.party_id
+    WHERE p.id = v_uid;
+
+    RETURN v_result;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_auth_user_party_id() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_deputy_active(UUID, UUID) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_my_profile() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.is_active_account(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.can_access_task(UUID, UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rename_my_handle(TEXT) TO authenticated;

@@ -26,128 +26,199 @@ class OtpVerificationScreen extends StatefulWidget {
 }
 
 class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
-  int _digitCount = 8; // Default to 8 digits as requested, toggleable to 6
+  int _digitCount = 6; // Default 6 digits (matches standard Supabase Email OTP), toggleable to 8
   late List<TextEditingController> _controllers;
   late List<FocusNode> _focusNodes;
+  String? _lastAttemptedCode;
+  bool _isHandlingInput = false;
 
   @override
   void initState() {
     super.initState();
     _initControllers(_digitCount);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        Provider.of<AuthProvider>(context, listen: false).clearError(notify: true);
+      }
+    });
   }
 
   void _initControllers(int count) {
     _controllers = List.generate(count, (_) => TextEditingController());
-    _focusNodes = List.generate(count, (_) => FocusNode());
+    _focusNodes = List.generate(count, (idx) {
+      return FocusNode(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.backspace &&
+              _controllers[idx].text.isEmpty &&
+              idx > 0) {
+            _controllers[idx - 1].clear();
+            _focusNodes[idx - 1].requestFocus();
+            _lastAttemptedCode = null;
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+      );
+    });
   }
 
-  void _disposeControllers() {
-    for (var c in _controllers) {
+  void _disposeList(List<TextEditingController> ctrls, List<FocusNode> nodes) {
+    for (var c in ctrls) {
       c.dispose();
     }
-    for (var f in _focusNodes) {
+    for (var f in nodes) {
       f.dispose();
     }
   }
 
   @override
   void dispose() {
-    _disposeControllers();
+    _disposeList(_controllers, _focusNodes);
     super.dispose();
   }
 
   void _switchDigitCount(int count) {
     if (_digitCount == count) return;
+    final oldCtrls = _controllers;
+    final oldNodes = _focusNodes;
+    final existingDigits = _otpCode;
+
+    Provider.of<AuthProvider>(context, listen: false).clearError(notify: false);
     setState(() {
-      _disposeControllers();
       _digitCount = count;
+      _lastAttemptedCode = null;
       _initControllers(count);
+      for (int i = 0; i < existingDigits.length && i < count; i++) {
+        _controllers[i].text = existingDigits[i];
+      }
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _disposeList(oldCtrls, oldNodes);
     });
   }
 
   String get _otpCode => _controllers.map((c) => c.text.trim()).join();
 
+  void _fillFromText(String rawText) {
+    final digits = rawText.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return;
+
+    if (digits.length == 6 || digits.length == 8) {
+      if (digits.length != _digitCount) {
+        _switchDigitCount(digits.length);
+      }
+      _isHandlingInput = true;
+      for (int i = 0; i < digits.length && i < _controllers.length; i++) {
+        _controllers[i].text = digits[i];
+      }
+      _isHandlingInput = false;
+      _lastAttemptedCode = null;
+      _verify(isAuto: true);
+    }
+  }
+
   void _pasteFromClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim().replaceAll(RegExp(r'\D'), '') ?? '';
     if (text.length == 6 || text.length == 8) {
-      if (text.length != _digitCount) {
-        _switchDigitCount(text.length);
-      }
-      for (int i = 0; i < text.length; i++) {
-        _controllers[i].text = text[i];
-      }
-      _verify();
-    } else if (text.isNotEmpty) {
+      _fillFromText(text);
+    } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('நகலெடுக்கப்பட்ட குறியீடு 6 அல்லது 8 இலக்கமாக இருக்க வேண்டும்: $text')),
       );
     }
   }
 
-  void _verify() async {
-    final code = _otpCode;
-    if (code.length != _digitCount) {
+  Future<void> _navigateAfterVerification(AuthProvider auth) async {
+    if (!mounted) return;
+
+    if (auth.profileLoadStatus == ProfileLoadStatus.error) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$_digitCount-இலக்க OTP குறியீட்டை முழுமையாக உள்ளிடவும்')),
+        SnackBar(
+          content: const Text('சுயவிவரத்தை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.'),
+          action: SnackBarAction(
+            label: 'Retry',
+            onPressed: () async {
+              await auth.loadCurrentUserProfile();
+              await _navigateAfterVerification(auth);
+            },
+          ),
+        ),
       );
       return;
     }
 
+    if (auth.profileLoadStatus == ProfileLoadStatus.revoked) {
+      // Account permanently deleted / blocked: sign out & stay out
+      return;
+    }
+
+    if (widget.isSignUp) {
+      Navigator.of(context).pop(true);
+    } else if (auth.userProfile == null) {
+      // Email verified, but profile hasn't been created yet -> finish registration
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const SignUpScreen(skipEmailOtp: true)),
+      );
+    } else {
+      final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
+      if (auth.userProfile?.partyCode != null) {
+        themeProvider.setPartyCode(auth.userProfile!.partyCode!);
+      }
+
+      final pendingToken = NotificationService.instance.pendingTaskToken;
+      NotificationService.instance.pendingTaskToken = null;
+
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => auth.userProfile!.isLeader ? const LeaderDashboardScreen() : const MemberHomeScreen(),
+        ),
+        (route) => false,
+      );
+
+      if (pendingToken != null && pendingToken.isNotEmpty) {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => DeepLinkTaskResolverScreen(token: pendingToken)),
+        );
+      }
+    }
+  }
+
+  void _verify({bool isAuto = false}) async {
+    final code = _otpCode;
+    if (code.length != _digitCount) {
+      if (!isAuto) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$_digitCount-இலக்க OTP குறியீட்டை முழுமையாக உள்ளிடவும்')),
+        );
+      }
+      return;
+    }
+
     final auth = Provider.of<AuthProvider>(context, listen: false);
+    if (auth.isLoading) return;
+    if (isAuto && _lastAttemptedCode == code) return;
+    _lastAttemptedCode = code;
+
+    FocusScope.of(context).unfocus();
     final success = await auth.verifyOtp(code);
 
     if (success && mounted) {
-      if (auth.profileLoadStatus == ProfileLoadStatus.error) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('சுயவிவரத்தை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.'),
-            action: SnackBarAction(
-              label: 'Retry',
-              onPressed: () => auth.loadCurrentUserProfile(),
-            ),
-          ),
-        );
-        return;
-      }
-
-      if (widget.isSignUp) {
-        // Return true to SignUpScreen to complete profile
-        Navigator.of(context).pop(true);
-      } else if (auth.userProfile == null) {
-        // Email verified, but profile hasn't been created yet -> finish registration
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const SignUpScreen(skipEmailOtp: true)),
-        );
-      } else {
-        // Load saved party theme automatically and navigate to dashboard
-        final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
-        if (auth.userProfile?.partyCode != null) {
-          themeProvider.setPartyCode(auth.userProfile!.partyCode!);
-        }
-
-        final pendingToken = NotificationService.instance.pendingTaskToken;
-        NotificationService.instance.pendingTaskToken = null;
-
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (_) => auth.userProfile!.isLeader ? const LeaderDashboardScreen() : const MemberHomeScreen(),
-          ),
-          (route) => false,
-        );
-
-        if (pendingToken != null && pendingToken.isNotEmpty) {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => DeepLinkTaskResolverScreen(token: pendingToken)),
-          );
-        }
-      }
+      await _navigateAfterVerification(auth);
     }
   }
 
   void _resend() async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     if (!auth.canResendOtp) return;
+
+    _lastAttemptedCode = null;
+    for (final c in _controllers) {
+      c.clear();
+    }
+    _focusNodes.first.requestFocus();
 
     await auth.sendOtp(
       email: widget.email,
@@ -198,9 +269,17 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
-              const SizedBox(height: 20),
+              TextButton.icon(
+                onPressed: () {
+                  Provider.of<AuthProvider>(context, listen: false).clearError(notify: false);
+                  Navigator.of(context).pop(false);
+                },
+                icon: const Icon(Icons.edit_outlined, size: 15),
+                label: const Text('மின்னஞ்சலை மாற்று (Edit Email)', style: TextStyle(fontSize: 12)),
+              ),
+              const SizedBox(height: 10),
 
-              // 6-digit or 8-digit selector toggle
+              // 6-digit or 8-digit selector toggle (6-digit first as Supabase standard)
               Container(
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
@@ -211,16 +290,16 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _buildToggleButton(
-                      label: '8 இலக்கங்கள் (8 Digits)',
-                      isSelected: _digitCount == 8,
-                      onTap: () => _switchDigitCount(8),
+                      label: '6 இலக்கங்கள் (6 Digits)',
+                      isSelected: _digitCount == 6,
+                      onTap: () => _switchDigitCount(6),
                       activeColor: partyTheme.primaryColor,
                     ),
                     const SizedBox(width: 4),
                     _buildToggleButton(
-                      label: '6 இலக்கங்கள் (6 Digits)',
-                      isSelected: _digitCount == 6,
-                      onTap: () => _switchDigitCount(6),
+                      label: '8 இலக்கங்கள் (8 Digits)',
+                      isSelected: _digitCount == 8,
+                      onTap: () => _switchDigitCount(8),
                       activeColor: partyTheme.primaryColor,
                     ),
                   ],
@@ -228,7 +307,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
               ),
               const SizedBox(height: 24),
 
-              // OTP Digit Inputs
+              // OTP Digit Inputs (supports editing any box + pasting full 6/8 digit code into any box)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: List.generate(_digitCount, (index) {
@@ -241,7 +320,9 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                       focusNode: _focusNodes[index],
                       keyboardType: TextInputType.number,
                       textAlign: TextAlign.center,
-                      maxLength: 1,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
                       style: TextStyle(fontSize: fontSize, fontWeight: FontWeight.bold),
                       decoration: InputDecoration(
                         counterText: '',
@@ -252,14 +333,43 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                           borderSide: BorderSide(color: partyTheme.primaryColor, width: 2),
                         ),
                       ),
+                      onTap: () {
+                        _controllers[index].selection = TextSelection(
+                          baseOffset: 0,
+                          extentOffset: _controllers[index].text.length,
+                        );
+                      },
                       onChanged: (val) {
-                        if (val.isNotEmpty && index < _digitCount - 1) {
+                        if (_isHandlingInput) return;
+                        final digits = val.replaceAll(RegExp(r'\D'), '');
+
+                        // Handle paste or autofill directly into any box
+                        if (digits.length >= 6) {
+                          _fillFromText(digits);
+                          return;
+                        }
+
+                        // Keep only the newest single digit in this box
+                        if (digits.length > 1) {
+                          _isHandlingInput = true;
+                          final lastChar = digits[digits.length - 1];
+                          _controllers[index].text = lastChar;
+                          _controllers[index].selection = TextSelection.collapsed(offset: 1);
+                          _isHandlingInput = false;
+                        }
+
+                        if (auth.errorMessage != null) {
+                          auth.clearError(notify: true);
+                        }
+                        _lastAttemptedCode = null;
+
+                        if (digits.isNotEmpty && index < _digitCount - 1) {
                           _focusNodes[index + 1].requestFocus();
-                        } else if (val.isEmpty && index > 0) {
+                        } else if (digits.isEmpty && index > 0) {
                           _focusNodes[index - 1].requestFocus();
                         }
                         if (_otpCode.length == _digitCount) {
-                          _verify();
+                          _verify(isAuto: true);
                         }
                       },
                     ),

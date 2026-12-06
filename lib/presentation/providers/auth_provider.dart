@@ -149,60 +149,83 @@ class AuthProvider extends ChangeNotifier {
     });
   }
 
-  /// Verify 6-digit OTP code
+  /// Verify 6-digit or 8-digit OTP code
   Future<bool> verifyOtp(String otpCode) async {
-    if (_pendingEmail == null) return false;
+    final cleanCode = otpCode.trim().replaceAll(RegExp(r'\D'), '');
+    if (_pendingEmail == null || cleanCode.isEmpty) {
+      _errorMessage = 'OTP சரிபார்ப்பு அமர்வு காலாவதியாகிவிட்டது. மீண்டும் மின்னஞ்சலை உள்ளிடவும்.';
+      notifyListeners();
+      return false;
+    }
+    if (_isLoading) return false;
+
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      AuthResponse res;
-      final primaryType = _isSignUpFlow ? OtpType.signup : OtpType.email;
-      final fallbackType = _isSignUpFlow ? OtpType.email : OtpType.signup;
-      try {
-        res = await _supabase.verifyEmailOtp(
-          email: _pendingEmail!,
-          token: otpCode.trim(),
-          type: primaryType,
-        );
-      } catch (firstErr) {
-        // Fallback if Supabase issued a magiclink/email token during signup or vice versa
-        res = await _supabase.verifyEmailOtp(
-          email: _pendingEmail!,
-          token: otpCode.trim(),
-          type: fallbackType,
-        );
+      AuthResponse? res;
+      Object? lastErr;
+      final candidateTypes = _isSignUpFlow
+          ? const [OtpType.signup, OtpType.email, OtpType.magiclink]
+          : const [OtpType.email, OtpType.magiclink, OtpType.signup];
+
+      for (final otpType in candidateTypes) {
+        try {
+          res = await _supabase.verifyEmailOtp(
+            email: _pendingEmail!,
+            token: cleanCode,
+            type: otpType,
+          );
+          if (res.user != null) break;
+        } catch (err) {
+          lastErr = err;
+        }
       }
 
-      if (res.user != null) {
-        // Fetch or load profile
-        await loadCurrentUserProfile();
-
-        // If sign-in flow: verify party matches only if a party was explicitly chosen
-        if (!_isSignUpFlow && _userProfile != null && _selectedPartyCode != null) {
-          final loadedCode = _userProfile!.partyCode;
-          if (loadedCode != null && loadedCode.toUpperCase() != _selectedPartyCode!.toUpperCase()) {
-            await _supabase.signOut();
-            _errorMessage = 'இந்தக் கணக்கு வேறு ஒரு கட்சிக்கு பதிவு செய்யப்பட்டுள்ளது. கட்சியை மாற்ற இயலாது.';
-            _isLoading = false;
-            notifyListeners();
-            return false;
-          }
-        }
-
+      if (res == null || res.user == null) {
+        if (lastErr != null) throw lastErr;
+        _errorMessage = 'தவறான OTP குறியீடு அல்லது காலாவதியானது.';
         _isLoading = false;
         notifyListeners();
-        return true;
+        return false;
       }
 
-      _errorMessage = 'தவறான OTP குறியீடு அல்லது காலாவதியானது.';
+      // Fetch or load profile with explicit status discrimination
+      final loadStatus = await loadCurrentUserProfile();
+      if (loadStatus == ProfileLoadStatus.revoked) {
+        _isLoading = false;
+        notifyListeners();
+        return false;
+      }
+
+      // If sign-in flow: verify party matches only if a party was explicitly chosen
+      if (!_isSignUpFlow && _userProfile != null && _selectedPartyCode != null) {
+        final loadedCode = _userProfile!.partyCode;
+        if (loadedCode != null && loadedCode.toUpperCase() != _selectedPartyCode!.toUpperCase()) {
+          await _supabase.signOut();
+          _userProfile = null;
+          _errorMessage = 'இந்தக் கணக்கு வேறு ஒரு கட்சிக்கு பதிவு செய்யப்பட்டுள்ளது. கட்சியை மாற்ற இயலாது.';
+          _isLoading = false;
+          notifyListeners();
+          return false;
+        }
+      }
+
       _isLoading = false;
       notifyListeners();
-      return false;
+      return true;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = 'OTP சரிபார்ப்பில் பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்.';
+      final raw = e is AuthException ? e.message : e.toString();
+      final lower = raw.toLowerCase();
+      if (lower.contains('expired') || lower.contains('invalid')) {
+        _errorMessage = 'தவறான அல்லது காலாவதியான OTP குறியீடு. சரியான குறியீட்டை உள்ளிடவும் அல்லது Resend அழுத்தவும்.';
+      } else if (lower.contains('rate limit') || lower.contains('too many')) {
+        _errorMessage = 'அதிக முயற்சிகள். சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்.';
+      } else {
+        _errorMessage = 'OTP சரிபார்ப்பில் பிழை: $raw';
+      }
       notifyListeners();
       return false;
     }

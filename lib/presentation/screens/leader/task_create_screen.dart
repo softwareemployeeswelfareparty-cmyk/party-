@@ -39,9 +39,15 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
     if (teamProv.members.isNotEmpty) {
       _selectedMemberIds.addAll(teamProv.members.map((m) => m.memberId));
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _reloadTeamMembers();
-    });
+    if (teamProv.team == null || teamProv.members.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _reloadTeamMembers();
+      });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Provider.of<TaskProvider>(context, listen: false).fetchTemplates(teamProv.team!.id);
+      });
+    }
   }
 
   Future<void> _reloadTeamMembers() async {
@@ -111,10 +117,9 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
       return;
     }
 
-    final auth = Provider.of<AuthProvider>(context, listen: false);
     final teamProv = Provider.of<TeamProvider>(context, listen: false);
     final taskProv = Provider.of<TaskProvider>(context, listen: false);
-    final teamId = await teamProv.ensureAndLoadLeaderTeam() ?? teamProv.team?.id ?? '';
+    final teamId = teamProv.team?.id ?? await teamProv.ensureAndLoadLeaderTeam() ?? '';
 
     final createdTask = await taskProv.createTask(
       teamId: teamId,
@@ -363,7 +368,9 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                 // Reminders Config (24h and 2h before deadline)
                 const Text('நினைவூட்டல் நேரங்கள் (Reminders)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                 const SizedBox(height: 8),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     FilterChip(
                       label: const Text('24 மணிநேரத்திற்கு முன் (24h)'),
@@ -378,7 +385,6 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                         });
                       },
                     ),
-                    const SizedBox(width: 8),
                     FilterChip(
                       label: const Text('2 மணிநேரத்திற்கு முன் (2h)'),
                       selected: _remindersConfig.contains(2),
@@ -400,18 +406,23 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Text(
-                          'பணியாளர் ஒதுக்கீடு (${_selectedMemberIds.length}/${teamProv.members.length})',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                          tooltip: 'உறுப்பினர்களைப் புதுப்பி',
-                          onPressed: _reloadTeamMembers,
-                        ),
-                      ],
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'பணியாளர் ஒதுக்கீடு (${_selectedMemberIds.length}/${teamProv.members.length})',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            tooltip: 'உறுப்பினர்களைப் புதுப்பி',
+                            onPressed: _reloadTeamMembers,
+                          ),
+                        ],
+                      ),
                     ),
                     TextButton(
                       onPressed: () {

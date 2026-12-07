@@ -40,7 +40,11 @@ class TeamProvider extends ChangeNotifier {
     if (e is PostgrestException) {
       return e.message;
     }
-    return e.toString();
+    final s = e.toString();
+    if (s.contains('Connection reset') || s.contains('SocketException') || s.contains('ClientException')) {
+      return 'இணைய இணைப்பு தற்காலிகமாகத் துண்டிக்கப்பட்டது. ↻ அழுத்தி மீண்டும் முயற்சிக்கவும்.';
+    }
+    return s;
   }
 
   /// Auto-create (if needed) and load the Leader's/Deputy's real team
@@ -50,7 +54,9 @@ class TeamProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final res = await _supabase.client.rpc('ensure_leader_team');
+      final res = await SupabaseService.withRetry(
+        () => _supabase.client.rpc('ensure_leader_team'),
+      );
       if (res is Map<String, dynamic>) {
         _team = TeamModel.fromJson(res);
       } else if (res is Map) {
@@ -68,9 +74,12 @@ class TeamProvider extends ChangeNotifier {
       return null;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = 'அணி விவரங்களை ஏற்றுவதில் பிழை: ${_extractPgError(e)}';
+      // Preserve existing loaded team/members if this was only a transient refresh failure
+      if (_team == null) {
+        _errorMessage = 'அணி விவரங்களை ஏற்றுவதில் பிழை: ${_extractPgError(e)}';
+      }
       notifyListeners();
-      return null;
+      return _team?.id;
     }
   }
 

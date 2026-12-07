@@ -26,6 +26,29 @@ class SupabaseService {
   User? get currentUser => client.auth.currentUser;
   bool get isAuthenticated => currentUser != null;
 
+  /// Retries transient mobile socket/TLS drops (e.g. "Connection reset by peer") cleanly.
+  static Future<T> withRetry<T>(Future<T> Function() fn, {int maxAttempts = 3}) async {
+    Object? lastError;
+    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await fn();
+      } catch (e) {
+        lastError = e;
+        final msg = e.toString().toLowerCase();
+        final isTransient = msg.contains('connection reset') ||
+            msg.contains('socketexception') ||
+            msg.contains('clientexception') ||
+            msg.contains('connection closed') ||
+            msg.contains('timed out');
+        if (!isTransient || attempt == maxAttempts) {
+          rethrow;
+        }
+        await Future.delayed(Duration(milliseconds: 300 * attempt));
+      }
+    }
+    throw lastError ?? StateError('withRetry failed');
+  }
+
   static Future<void> initialize() async {
     await Supabase.initialize(
       url: AppConstants.supabaseUrl,
@@ -116,11 +139,11 @@ class SupabaseService {
   Future<ProfileFetchResult> fetchUserProfileWithStatus(String userId) async {
     Object? primaryError;
     try {
-      final data = await client
+      final data = await withRetry(() => client
           .from('profiles')
           .select('*, parties(code)')
           .eq('id', userId)
-          .maybeSingle();
+          .maybeSingle());
       if (data == null) {
         return const ProfileFetchResult(status: ProfileLoadStatus.notFound);
       }

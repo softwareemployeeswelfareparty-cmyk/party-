@@ -129,20 +129,22 @@ class TaskProvider extends ChangeNotifier {
     try {
       // Primary: Atomic SECURITY DEFINER RPC (handles team verification, assignments & notifications cleanly)
       try {
-        final rpcRes = await _supabase.client.rpc('create_leader_task', params: {
-          'p_team_id': teamId.isNotEmpty ? teamId : null,
-          'p_title': title.trim(),
-          'p_event_name': eventName?.trim(),
-          'p_deadline': deadline.toIso8601String(),
-          'p_platforms': platforms,
-          'p_notes': notes?.trim(),
-          'p_priority': priority,
-          'p_external_link': externalLink?.trim().isNotEmpty == true ? externalLink!.trim() : null,
-          'p_assigned_member_ids': assignedMemberIds,
-          'p_save_as_template': saveAsTemplate,
-          'p_template_name': templateName,
-          'p_reminders_config': remindersConfig,
-        });
+        final rpcRes = await SupabaseService.withRetry(
+          () => _supabase.client.rpc('create_leader_task', params: {
+            'p_team_id': teamId.isNotEmpty ? teamId : null,
+            'p_title': title.trim(),
+            'p_event_name': eventName?.trim(),
+            'p_deadline': deadline.toIso8601String(),
+            'p_platforms': platforms,
+            'p_notes': notes?.trim(),
+            'p_priority': priority,
+            'p_external_link': externalLink?.trim().isNotEmpty == true ? externalLink!.trim() : null,
+            'p_assigned_member_ids': assignedMemberIds,
+            'p_save_as_template': saveAsTemplate,
+            'p_template_name': templateName,
+            'p_reminders_config': remindersConfig,
+          }),
+        );
 
         if (rpcRes is Map) {
           final createdTask = TaskModel.fromJson(Map<String, dynamic>.from(rpcRes));

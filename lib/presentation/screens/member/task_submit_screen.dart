@@ -364,13 +364,16 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
                       const SizedBox(height: 12),
 
                       if (isWhatsapp) ...[
-                        CheckboxListTile(
-                          value: _whatsappShared,
-                          onChanged: (val) => setState(() => _whatsappShared = val ?? false),
-                          title: Text(loc.text('whatsapp_shared_tick'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                          subtitle: const Text('நம்பகத்தன்மை அடிப்படையில் அமைந்தது'),
-                          controlAffinity: ListTileControlAffinity.leading,
-                          contentPadding: EdgeInsets.zero,
+                        Material(
+                          color: Colors.transparent,
+                          child: CheckboxListTile(
+                            value: _whatsappShared,
+                            onChanged: (val) => setState(() => _whatsappShared = val ?? false),
+                            title: Text(loc.text('whatsapp_shared_tick'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                            subtitle: const Text('நம்பகத்தன்மை அடிப்படையில் அமைந்தது'),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            contentPadding: EdgeInsets.zero,
+                          ),
                         ),
                         const SizedBox(height: 8),
                         Align(

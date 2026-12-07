@@ -174,9 +174,12 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                                     ),
                                     Row(
                                       children: [
-                                        Text(
-                                          'என் ஹேண்டில்: @${auth.userProfile!.handle}',
-                                          style: TextStyle(color: Colors.white.withOpacity(0.95), fontSize: 13, fontWeight: FontWeight.w600),
+                                        Flexible(
+                                          child: Text(
+                                            'என் ஹேண்டில்: @${auth.userProfile!.handle}',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(color: Colors.white.withOpacity(0.95), fontSize: 13, fontWeight: FontWeight.w600),
+                                          ),
                                         ),
                                         const SizedBox(width: 4),
                                         InkWell(
@@ -304,48 +307,56 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
 
                       // Quick Action Navigation Bar
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                        padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _buildQuickActionBtn(
-                              label: loc.text('create_task'),
-                              icon: Icons.add_task_rounded,
-                              color: partyTheme.primaryColor,
-                              onTap: () async {
-                                await Navigator.of(context).push(
-                                  MaterialPageRoute(builder: (_) => const TaskCreateScreen()),
-                                );
-                                _loadDashboardData();
-                              },
-                            ),
-                            _buildQuickActionBtn(
-                              label: loc.text('my_team'),
-                              icon: Icons.groups_rounded,
-                              color: Colors.indigo,
-                              badgeCount: teamProv.incomingRequests.length,
-                              onTap: () async {
-                                await Navigator.of(context).push(
-                                  MaterialPageRoute(builder: (_) => const MyTeamScreen()),
-                                );
-                                _loadDashboardData();
-                              },
-                            ),
-                            _buildQuickActionBtn(
-                              label: loc.text('deputy_leader'),
-                              icon: Icons.security_rounded,
-                              color: Colors.teal,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(builder: (_) => const DeputyManagementScreen()),
+                            Expanded(
+                              child: _buildQuickActionBtn(
+                                label: loc.text('create_task'),
+                                icon: Icons.add_task_rounded,
+                                color: partyTheme.primaryColor,
+                                onTap: () async {
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const TaskCreateScreen()),
+                                  );
+                                  _loadDashboardData();
+                                },
                               ),
                             ),
-                            _buildQuickActionBtn(
-                              label: 'திருத்தங்கள்',
-                              icon: Icons.edit_note_rounded,
-                              color: Colors.deepOrange,
-                              badgeCount: teamProv.editRequests.length,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(builder: (_) => const EditRequestsScreen()),
+                            Expanded(
+                              child: _buildQuickActionBtn(
+                                label: loc.text('my_team'),
+                                icon: Icons.groups_rounded,
+                                color: Colors.indigo,
+                                badgeCount: teamProv.incomingRequests.length,
+                                onTap: () async {
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const MyTeamScreen()),
+                                  );
+                                  _loadDashboardData();
+                                },
+                              ),
+                            ),
+                            Expanded(
+                              child: _buildQuickActionBtn(
+                                label: loc.text('deputy_leader'),
+                                icon: Icons.security_rounded,
+                                color: Colors.teal,
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(builder: (_) => const DeputyManagementScreen()),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _buildQuickActionBtn(
+                                label: 'திருத்தங்கள்',
+                                icon: Icons.edit_note_rounded,
+                                color: Colors.deepOrange,
+                                badgeCount: teamProv.editRequests.length,
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(builder: (_) => const EditRequestsScreen()),
+                                ),
                               ),
                             ),
                           ],
@@ -382,9 +393,12 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text(
-                                      loc.text('active_tasks'),
-                                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                    Expanded(
+                                      child: Text(
+                                        loc.text('active_tasks'),
+                                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
                                     TextButton(
                                       onPressed: () => Navigator.of(context).push(
@@ -662,7 +676,10 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
           const SizedBox(height: 6),
           Text(
             label,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
           ),
         ],
       ),

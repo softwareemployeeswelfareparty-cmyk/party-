@@ -15,9 +15,14 @@ class TaskProvider extends ChangeNotifier {
   List<TaskSubmissionModel> _currentSubmissions = [];
   List<Map<String, dynamic>> _currentTaskProgress = [];
   List<TaskAttachmentModel> _currentTaskAttachments = [];
+  String? _activeReviewTaskId;
   RealtimeChannel? _taskRealtimeChannel;
   bool _isLoading = false;
   String? _errorMessage;
+
+  void setActiveReviewTaskId(String? taskId) {
+    _activeReviewTaskId = taskId;
+  }
 
   List<TaskModel> get tasks => _tasks;
   List<TaskModel> get templates => _templates;
@@ -224,11 +229,12 @@ class TaskProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Member updates task progress status + notes (Phase 4 & 6)
+  /// Member updates task progress status + notes + optional reference URL (Phase 4 & 6)
   Future<bool> updateMemberTaskProgress({
     required String taskId,
     required String status, // 'pending', 'in_progress', 'submitted', 'completed'
     String? notes,
+    String? referenceUrl,
   }) async {
     _errorMessage = null;
     try {
@@ -236,13 +242,25 @@ class TaskProvider extends ChangeNotifier {
         'p_task_id': taskId,
         'p_status': status,
         'p_notes': notes,
+        if (referenceUrl != null && referenceUrl.trim().isNotEmpty) 'p_reference_url': referenceUrl.trim(),
       });
       await fetchTasks(teamId: '', isLeader: false);
       return true;
     } catch (e) {
-      _errorMessage = e is PostgrestException ? e.message : e.toString();
-      notifyListeners();
-      return false;
+      // Backward-compatible fallback if p_reference_url migration hasn't been applied yet
+      try {
+        await _supabase.client.rpc('update_member_task_progress', params: {
+          'p_task_id': taskId,
+          'p_status': status,
+          'p_notes': notes,
+        });
+        await fetchTasks(teamId: '', isLeader: false);
+        return true;
+      } catch (e2) {
+        _errorMessage = e2 is PostgrestException ? e2.message : e2.toString();
+        notifyListeners();
+        return false;
+      }
     }
   }
 
@@ -530,6 +548,10 @@ class TaskProvider extends ChangeNotifier {
     Future<void> refresh() async {
       if (isLeader && teamId != null) {
         await fetchTasks(teamId: teamId, isLeader: true);
+        if (_activeReviewTaskId != null) {
+          await fetchLeaderTaskProgress(_activeReviewTaskId!);
+          await fetchTaskSubmissions(_activeReviewTaskId!);
+        }
       } else if (!isLeader) {
         await fetchTasks(teamId: '', isLeader: false);
       }

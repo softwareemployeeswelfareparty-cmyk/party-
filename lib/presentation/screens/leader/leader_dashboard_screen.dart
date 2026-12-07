@@ -27,7 +27,7 @@ class LeaderDashboardScreen extends StatefulWidget {
 }
 
 class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
-  int _selectedTab = 0;
+  String _taskFilter = 'all'; // 'all', 'pending', 'overdue', 'completed'
 
   @override
   void initState() {
@@ -353,49 +353,93 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                       ),
                       const SizedBox(height: 16),
 
-                      // Tasks List Section with Per-Task Stats (Assigned, Done, Pending)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              loc.text('active_tasks'),
-                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                            TextButton(
-                              onPressed: () => Navigator.of(context).push(
-                                MaterialPageRoute(builder: (_) => const TaskCreateScreen()),
-                              ),
-                              child: Text(
-                                '+ ${loc.text('create_task')}',
-                                style: TextStyle(color: partyTheme.primaryColor, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      // Tasks List Section with Per-Task Stats & Monitoring Filters (All / Pending / Overdue / Completed)
+                      Builder(
+                        builder: (context) {
+                          final allLeaderTasks = taskProv.tasks;
+                          final pendingList = allLeaderTasks
+                              .where((t) => !t.isExpired && (t.assignedCount == 0 || t.pendingCount > 0))
+                              .toList();
+                          final overdueList = allLeaderTasks
+                              .where((t) => t.isExpired && (t.assignedCount == 0 || t.pendingCount > 0))
+                              .toList();
+                          final completedList = allLeaderTasks
+                              .where((t) => t.assignedCount > 0 && t.pendingCount == 0)
+                              .toList();
+                          final shownTasks = _taskFilter == 'pending'
+                              ? pendingList
+                              : _taskFilter == 'overdue'
+                                  ? overdueList
+                                  : _taskFilter == 'completed'
+                                      ? completedList
+                                      : allLeaderTasks;
 
-                      if (taskProv.tasks.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.all(32.0),
-                          child: Center(
-                            child: Column(
-                              children: [
-                                Icon(Icons.task_alt, size: 48, color: Colors.grey.shade400),
-                                const SizedBox(height: 8),
-                                const Text('தற்போது எந்த பணிகளும் உருவாக்கப்படவில்லை'),
-                              ],
-                            ),
-                          ),
-                        )
-                      else
-                        ListView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: taskProv.tasks.length,
-                          itemBuilder: (context, index) {
-                            final task = taskProv.tasks[index];
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      loc.text('active_tasks'),
+                                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => Navigator.of(context).push(
+                                        MaterialPageRoute(builder: (_) => const TaskCreateScreen()),
+                                      ),
+                                      child: Text(
+                                        '+ ${loc.text('create_task')}',
+                                        style: TextStyle(color: partyTheme.primaryColor, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                child: Row(
+                                  children: [
+                                    for (final entry in {
+                                      'all': 'All (${allLeaderTasks.length})',
+                                      'pending': 'Pending (${pendingList.length})',
+                                      'overdue': 'Overdue (${overdueList.length})',
+                                      'completed': 'Completed (${completedList.length})',
+                                    }.entries)
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 8),
+                                        child: ChoiceChip(
+                                          label: Text(entry.value),
+                                          selected: _taskFilter == entry.key,
+                                          onSelected: (_) => setState(() => _taskFilter = entry.key),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (shownTasks.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.all(32.0),
+                                  child: Center(
+                                    child: Column(
+                                      children: [
+                                        Icon(Icons.task_alt, size: 48, color: Colors.grey.shade400),
+                                        const SizedBox(height: 8),
+                                        const Text('இந்தப் பிரிவில் பணிகள் இல்லை'),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              else
+                                ListView.builder(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  itemCount: shownTasks.length,
+                                  itemBuilder: (context, index) {
+                                    final task = shownTasks[index];
                             return PartyGlassCard(
                               onTap: () {
                                 Navigator.of(context).push(
@@ -499,11 +543,15 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                                       ),
                                     ],
                                   ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                            ],
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),

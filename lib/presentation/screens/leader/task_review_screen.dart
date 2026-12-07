@@ -27,13 +27,47 @@ class TaskReviewScreen extends StatefulWidget {
 
 class _TaskReviewScreenState extends State<TaskReviewScreen> {
   final Set<String> _selectedSubmissionIds = {};
+  TaskProvider? _taskProviderRef;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<TaskProvider>(context, listen: false).fetchTaskSubmissions(widget.taskId);
+      if (!mounted) return;
+      _taskProviderRef = Provider.of<TaskProvider>(context, listen: false);
+      _taskProviderRef!.setActiveReviewTaskId(widget.taskId);
+      _taskProviderRef!.fetchTaskSubmissions(widget.taskId);
     });
+  }
+
+  @override
+  void dispose() {
+    _taskProviderRef?.setActiveReviewTaskId(null);
+    super.dispose();
+  }
+
+  String _formatDateTime(dynamic raw) {
+    if (raw == null) return '';
+    final dt = DateTime.tryParse(raw.toString())?.toLocal();
+    if (dt == null) return '';
+    return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} '
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  String _statusLabel(String raw) {
+    switch (raw) {
+      case 'pending':
+        return 'Not Started';
+      case 'in_progress':
+        return 'In Progress';
+      case 'submitted':
+      case 'completed':
+        return 'Completed';
+      case 'reassignment_required':
+        return 'Reassignment Required';
+      default:
+        return raw.toUpperCase();
+    }
   }
 
   void _openLink(String? url) async {
@@ -240,17 +274,30 @@ class _TaskReviewScreenState extends State<TaskReviewScreen> {
                               final name = p['member_name']?.toString() ?? 'Removed Member';
                               final handle = p['member_handle']?.toString();
                               final notes = p['progress_notes']?.toString();
+                              final refUrl = p['reference_url']?.toString();
+                              final completedStr = _formatDateTime(p['completed_at']);
+                              final updatedStr = _formatDateTime(p['updated_at']);
+                              final isDone = status == 'completed' || status == 'submitted';
                               return Container(
                                 margin: const EdgeInsets.only(bottom: 8),
                                 padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
-                                  color: needsReassign ? Colors.red.shade50 : Colors.grey.shade50,
+                                  color: needsReassign
+                                      ? Colors.red.shade50
+                                      : isDone
+                                          ? Colors.green.shade50
+                                          : Colors.grey.shade50,
                                   borderRadius: BorderRadius.circular(8),
                                   border: Border.all(
-                                    color: needsReassign ? Colors.red.shade200 : Colors.grey.shade200,
+                                    color: needsReassign
+                                        ? Colors.red.shade200
+                                        : isDone
+                                            ? Colors.green.shade200
+                                            : Colors.grey.shade200,
                                   ),
                                 ),
                                 child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Expanded(
                                       child: Column(
@@ -266,14 +313,70 @@ class _TaskReviewScreenState extends State<TaskReviewScreen> {
                                               color: needsReassign ? Colors.red.shade800 : Colors.black87,
                                             ),
                                           ),
-                                          const SizedBox(height: 2),
+                                          const SizedBox(height: 3),
                                           Text(
-                                            'நிலை: ${status.toUpperCase()}${notes != null && notes.isNotEmpty ? ' — $notes' : ''}',
-                                            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                                            'நிலை: ${_statusLabel(status)}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: isDone ? Colors.green.shade800 : Colors.indigo.shade700,
+                                            ),
                                           ),
+                                          if (notes != null && notes.isNotEmpty) ...[
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              'செய்தி: $notes',
+                                              style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
+                                            ),
+                                          ],
+                                          if (refUrl != null && refUrl.isNotEmpty) ...[
+                                            const SizedBox(height: 3),
+                                            InkWell(
+                                              onTap: () => _openLink(refUrl),
+                                              child: Text(
+                                                'லிங்க்: $refUrl',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: Colors.blue,
+                                                  decoration: TextDecoration.underline,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                          if (completedStr.isNotEmpty)
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: 3),
+                                              child: Text(
+                                                'முடிக்கப்பட்ட தேதி: $completedStr',
+                                                style: TextStyle(fontSize: 11, color: Colors.green.shade900),
+                                              ),
+                                            )
+                                          else if (updatedStr.isNotEmpty)
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: 3),
+                                              child: Text(
+                                                'புதுப்பிப்பு: $updatedStr',
+                                                style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                              ),
+                                            ),
                                         ],
                                       ),
                                     ),
+                                    if (!needsReassign)
+                                      IconButton(
+                                        icon: const Icon(Icons.share_rounded, color: Colors.green, size: 20),
+                                        tooltip: 'WhatsApp-ல் அனுப்பு',
+                                        onPressed: () {
+                                          final deepLink = TaskShareHelper.buildDeepLink(
+                                            widget.taskId,
+                                            shareToken: widget.shareToken,
+                                          );
+                                          final msg = '📢 *களப்பணி (${name}):* ${widget.taskTitle}\n🔗 $deepLink';
+                                          TaskShareHelper.openWhatsAppShare(context, msg);
+                                        },
+                                      ),
                                     if (needsReassign && p['assignment_id'] != null)
                                       ElevatedButton(
                                         style: ElevatedButton.styleFrom(

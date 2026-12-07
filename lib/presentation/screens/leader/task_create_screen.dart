@@ -1,6 +1,4 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/task_share_helper.dart';
@@ -26,10 +24,8 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
 
   DateTime _deadline = DateTime.now().add(const Duration(days: 1, hours: 2));
   String _priority = 'medium';
-  final Set<String> _selectedPlatforms = {'instagram', 'facebook', 'x', 'whatsapp'};
+  final Set<String> _selectedPlatforms = {'whatsapp'};
   final Set<String> _selectedMemberIds = {};
-  final List<Map<String, dynamic>> _pendingFiles = [];
-  final ImagePicker _picker = ImagePicker();
   bool _userEditedSelection = false;
   bool _saveAsTemplate = false;
   List<int> _remindersConfig = [24, 2]; // 24 hours & 2 hours before deadline
@@ -70,32 +66,6 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
     _externalLinkController.dispose();
     _templateNameController.dispose();
     super.dispose();
-  }
-
-  Future<void> _pickAttachment(String mediaType) async {
-    try {
-      XFile? picked;
-      if (mediaType == 'image') {
-        picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-      } else {
-        picked = await _picker.pickVideo(source: ImageSource.gallery);
-      }
-      if (picked != null && mounted) {
-        setState(() {
-          _pendingFiles.add({
-            'file': File(picked!.path),
-            'mediaType': mediaType,
-            'name': picked.name,
-          });
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('கோப்பு தேர்வில் பிழை: $e')),
-        );
-      }
-    }
   }
 
   void _pickDeadline() async {
@@ -156,7 +126,6 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
       priority: _priority,
       externalLink: _externalLinkController.text.trim().isNotEmpty ? _externalLinkController.text.trim() : null,
       assignedMemberIds: _selectedMemberIds.toList(),
-      pendingFiles: _pendingFiles,
       saveAsTemplate: _saveAsTemplate,
       templateName: _templateNameController.text.trim().isNotEmpty ? _templateNameController.text.trim() : null,
       remindersConfig: _remindersConfig,
@@ -332,7 +301,6 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                   children: [
                     _buildPlatformChip('Instagram', 'instagram', Icons.camera_alt),
                     _buildPlatformChip('Facebook', 'facebook', Icons.facebook),
-                    _buildPlatformChip('YouTube', 'youtube', Icons.play_circle_fill),
                     _buildPlatformChip('X (Twitter)', 'x', Icons.alternate_email),
                     _buildPlatformChip('WhatsApp Status', 'whatsapp', Icons.chat),
                   ],
@@ -385,45 +353,6 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                 ),
-                const SizedBox(height: 16),
-
-                // Media Attachments (Phase 3 & 7 - Optional; Leader can also send videos manually on WhatsApp)
-                const Text('படம் / வீடியோ இணைப்பு (விருப்பத்தேர்வு — WhatsApp-லும் அனுப்பலாம்)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () => _pickAttachment('image'),
-                      icon: const Icon(Icons.image_outlined, size: 18),
-                      label: const Text('படம் சேர் (Image)'),
-                    ),
-                    const SizedBox(width: 10),
-                    OutlinedButton.icon(
-                      onPressed: () => _pickAttachment('video'),
-                      icon: const Icon(Icons.videocam_outlined, size: 18),
-                      label: const Text('வீடியோ சேர் (Video)'),
-                    ),
-                  ],
-                ),
-                if (_pendingFiles.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: List.generate(_pendingFiles.length, (i) {
-                      final f = _pendingFiles[i];
-                      final isVid = f['mediaType'] == 'video';
-                      return Chip(
-                        avatar: Icon(isVid ? Icons.videocam : Icons.image, size: 16),
-                        label: Text(
-                          f['name']?.toString() ?? 'Attachment ${i + 1}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onDeleted: () => setState(() => _pendingFiles.removeAt(i)),
-                      );
-                    }),
-                  ),
-                ],
                 const SizedBox(height: 20),
 
                 // Reminders Config (24h and 2h before deadline)

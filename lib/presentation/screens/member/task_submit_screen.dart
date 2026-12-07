@@ -1,6 +1,4 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/localization/app_localizations.dart';
@@ -23,17 +21,18 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
   final Map<String, TextEditingController> _controllers = {};
   final Map<String, String?> _errorMessages = {};
   final TextEditingController _progressNotesController = TextEditingController();
-  final ImagePicker _picker = ImagePicker();
+  final TextEditingController _referenceUrlController = TextEditingController();
   late String _assignmentStatus;
   bool _whatsappShared = false;
   bool _isSubmitting = false;
-  bool _isUploadingMedia = false;
 
   @override
   void initState() {
     super.initState();
-    _assignmentStatus = widget.task.assignmentStatus;
+    final rawStatus = widget.task.assignmentStatus;
+    _assignmentStatus = rawStatus == 'submitted' ? 'completed' : rawStatus;
     _progressNotesController.text = widget.task.progressNotes ?? '';
+    _referenceUrlController.text = widget.task.referenceUrl ?? '';
     for (final p in widget.task.platforms) {
       if (p.toLowerCase() != 'whatsapp') {
         _controllers[p] = TextEditingController();
@@ -50,6 +49,7 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
       c.dispose();
     }
     _progressNotesController.dispose();
+    _referenceUrlController.dispose();
     super.dispose();
   }
 
@@ -73,42 +73,6 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
     await _openExternalUrl(signed);
   }
 
-  Future<void> _uploadProofMedia(String mediaType) async {
-    final XFile? picked = mediaType == 'image'
-        ? await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85)
-        : await _picker.pickVideo(source: ImageSource.gallery);
-    if (picked == null || !mounted) return;
-
-    setState(() => _isUploadingMedia = true);
-    final res = await StorageService.instance.uploadTaskAttachment(
-      taskId: widget.task.id,
-      file: File(picked.path),
-      mediaType: mediaType,
-      uploaderRole: 'member',
-    );
-    if (!mounted) return;
-    setState(() => _isUploadingMedia = false);
-
-    if (res.success) {
-      await Provider.of<TaskProvider>(context, listen: false).fetchTaskAttachments(widget.task.id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              res.wasDuplicate
-                  ? 'கோப்பு ஏற்கனவே பதிவேற்றப்பட்டுள்ளது.'
-                  : 'சான்று கோப்பு பதிவேற்றப்பட்டது!',
-            ),
-          ),
-        );
-      }
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.errorMessage ?? 'பதிவேற்றத்தில் பிழை')),
-      );
-    }
-  }
-
   Future<void> _saveProgress() async {
     final taskProv = Provider.of<TaskProvider>(context, listen: false);
     setState(() => _isSubmitting = true);
@@ -116,6 +80,7 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
       taskId: widget.task.id,
       status: _assignmentStatus,
       notes: _progressNotesController.text.trim(),
+      referenceUrl: _referenceUrlController.text.trim(),
     );
     if (!mounted) return;
     setState(() => _isSubmitting = false);
@@ -123,7 +88,7 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
       SnackBar(
         content: Text(
           ok
-              ? 'பணி முன்னேற்றம் புதுப்பிக்கப்பட்டது!'
+              ? 'பணி நிலை புதுப்பிக்கப்பட்டது!'
               : (taskProv.errorMessage ?? 'புதுப்பிக்க முடியவில்லை'),
         ),
       ),
@@ -283,9 +248,8 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
                       runSpacing: 6,
                       children: [
                         for (final entry in const {
-                          'pending': 'Pending',
+                          'pending': 'Not Started',
                           'in_progress': 'In Progress',
-                          'submitted': 'Submitted',
                           'completed': 'Completed',
                         }.entries)
                           ChoiceChip(
@@ -300,53 +264,48 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
                       controller: _progressNotesController,
                       maxLines: 2,
                       decoration: InputDecoration(
-                        hintText: 'பணி குறிப்பு (விருப்பத்தேர்வு / Optional Notes)',
+                        labelText: 'புதுப்பிப்பு செய்தி (Update Message)',
+                        hintText: 'பணி குறிப்பு / முன்னேற்றத் தகவல்',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: _referenceUrlController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: 'குறிப்பு இணைப்பு (Reference URL - Optional)',
+                        hintText: 'https://...',
+                        prefixIcon: const Icon(Icons.link_rounded),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                     const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green.shade700,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        onPressed: _isSubmitting
-                            ? null
-                            : () {
-                                setState(() => _assignmentStatus = 'completed');
-                                _saveProgress();
-                              },
-                        icon: const Icon(Icons.check_circle_outline_rounded, color: Colors.white),
-                        label: const Text(
-                          'முடிக்கப்பட்டது (Mark as Completed)',
-                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: _isUploadingMedia ? null : () => _uploadProofMedia('image'),
-                              icon: const Icon(Icons.add_a_photo_outlined, size: 16),
-                              label: const Text('படம் (Opt)'),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green.shade700,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
                             ),
-                            OutlinedButton.icon(
-                              onPressed: _isUploadingMedia ? null : () => _uploadProofMedia('video'),
-                              icon: const Icon(Icons.video_call_outlined, size: 16),
-                              label: const Text('வீடியோ (Opt)'),
+                            onPressed: _isSubmitting
+                                ? null
+                                : () {
+                                    setState(() => _assignmentStatus = 'completed');
+                                    _saveProgress();
+                                  },
+                            icon: const Icon(Icons.check_circle_outline_rounded, color: Colors.white),
+                            label: const Text(
+                              'முடிக்கப்பட்டது (Completed)',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
                             ),
-                          ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         OutlinedButton(
                           onPressed: _isSubmitting ? null : _saveProgress,
-                          child: const Text('நிலை சேமி'),
+                          child: const Text('சேமி'),
                         ),
                       ],
                     ),

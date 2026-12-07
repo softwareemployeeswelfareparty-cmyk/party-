@@ -71,6 +71,8 @@ class TaskModel {
   final String? memberSubmissionStatus;
   final String assignmentStatus; // 'pending', 'in_progress', 'submitted', 'completed', 'rejected', 'reassignment_required'
   final String? progressNotes;
+  final String? referenceUrl;
+  final DateTime? completedAt;
   final String? leaderName;
   final String? leaderHandle;
   final List<TaskAttachmentModel> attachments;
@@ -100,6 +102,8 @@ class TaskModel {
     this.memberSubmissionStatus,
     this.assignmentStatus = 'pending',
     this.progressNotes,
+    this.referenceUrl,
+    this.completedAt,
     this.leaderName,
     this.leaderHandle,
     this.attachments = const [],
@@ -159,6 +163,8 @@ class TaskModel {
       memberSubmissionStatus: json['submission_status'] as String?,
       assignmentStatus: json['assignment_status'] as String? ?? json['submission_status'] as String? ?? 'pending',
       progressNotes: json['progress_notes'] as String?,
+      referenceUrl: json['reference_url'] as String?,
+      completedAt: json['completed_at'] != null ? DateTime.tryParse(json['completed_at'].toString()) : null,
       leaderName: json['leader_name'] as String?,
       leaderHandle: json['leader_handle'] as String?,
       attachments: attList,

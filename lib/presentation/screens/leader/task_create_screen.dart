@@ -104,12 +104,6 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
 
   void _submitTask() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_selectedPlatforms.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('குறைந்தது ஒரு சமூக ஊடக தளத்தையாவது தேர்வு செய்க')),
-      );
-      return;
-    }
     if (_selectedMemberIds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('பணியை ஒதுக்க குறைந்தது ஒரு உறுப்பினரையாவது தேர்வு செய்க')),
@@ -302,8 +296,16 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                // Platforms Selection
-                Text(loc.text('select_platforms'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                // Mandatory Platforms Lock Selection
+                const Text(
+                  'கட்டாய தளங்கள் (Mandatory Platforms - Lock)',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'லாக் (Lock) செய்த தளங்களில் உறுப்பினர் கண்டிப்பாக லிங்க் சமர்ப்பிக்க வேண்டும். மற்ற தளங்களில் கூடுதல் (Optional) வேலையாக சேர்க்கலாம்.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -312,7 +314,7 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                     _buildPlatformChip('Instagram', 'instagram', Icons.camera_alt),
                     _buildPlatformChip('Facebook', 'facebook', Icons.facebook),
                     _buildPlatformChip('X (Twitter)', 'x', Icons.alternate_email),
-                    _buildPlatformChip('WhatsApp Status', 'whatsapp', Icons.chat),
+                    _buildPlatformChip('WhatsApp', 'whatsapp', Icons.chat),
                   ],
                 ),
                 const SizedBox(height: 20),
@@ -661,14 +663,26 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
       label: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          Icon(
+            isSelected ? Icons.lock_rounded : Icons.lock_open_rounded,
+            size: 14,
+            color: isSelected ? Colors.white : Colors.grey.shade700,
+          ),
+          const SizedBox(width: 4),
           Icon(icon, size: 16, color: isSelected ? Colors.white : Colors.black87),
           const SizedBox(width: 6),
-          Text(label, style: TextStyle(color: isSelected ? Colors.white : Colors.black87)),
+          Flexible(
+            child: Text(
+              isSelected ? '$label (கட்டாயம்)' : label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: isSelected ? Colors.white : Colors.black87),
+            ),
+          ),
         ],
       ),
       selected: isSelected,
       selectedColor: theme.primaryColor,
-      checkmarkColor: Colors.white,
+      showCheckmark: false,
       onSelected: (val) {
         setState(() {
           if (val) {

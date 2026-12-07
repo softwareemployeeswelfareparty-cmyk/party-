@@ -7,7 +7,10 @@ import 'package:tvk_tracker/core/localization/app_localizations.dart';
 import 'package:tvk_tracker/core/models/task_model.dart';
 import 'package:tvk_tracker/core/models/team_model.dart';
 import 'package:tvk_tracker/core/models/user_profile_model.dart';
+import 'package:tvk_tracker/core/services/notification_service.dart';
 import 'package:tvk_tracker/core/services/supabase_service.dart';
+import 'package:tvk_tracker/core/utils/link_validator.dart';
+import 'package:tvk_tracker/core/utils/task_share_helper.dart';
 import 'package:tvk_tracker/presentation/providers/auth_provider.dart';
 import 'package:tvk_tracker/presentation/providers/gamification_provider.dart';
 import 'package:tvk_tracker/presentation/providers/task_provider.dart';
@@ -169,6 +172,7 @@ class _FakeTaskProvider extends ChangeNotifier implements TaskProvider {
   String? lastUpdatedStatus;
   String? lastUpdatedNotes;
   String? lastUpdatedRefUrl;
+  List<String> submittedPlatforms = [];
   TaskModel? createResult;
   bool createCalled = false;
 
@@ -203,6 +207,19 @@ class _FakeTaskProvider extends ChangeNotifier implements TaskProvider {
     lastUpdatedNotes = notes;
     lastUpdatedRefUrl = referenceUrl;
     return true;
+  }
+
+  @override
+  Future<LinkValidationResult> submitTaskPlatform({
+    required String taskId,
+    required String platform,
+    String? postLink,
+    bool isWhatsappShared = false,
+  }) async {
+    submittedPlatforms.add(platform);
+    return const LinkValidationResult(
+      isValid: true,
+    );
   }
 
   @override
@@ -281,6 +298,21 @@ void main() {
       expect(attempts, equals(2));
     });
 
+    test('TaskShareHelper builds clickable HTTPS link with task name slug & extracts token', () {
+      final link = TaskShareHelper.buildDeepLink(
+        'uuid-1',
+        shareToken: 'tok_abc123',
+        title: 'Evening Campaign',
+        taskNumber: 12,
+      );
+      expect(link, equals('https://partytask.tn/task/evening-campaign?t=tok_abc123'));
+      expect(NotificationService.extractTaskIdFromDeepLink(link), equals('tok_abc123'));
+      expect(
+        NotificationService.extractTaskIdFromDeepLink('tvktracker://task/tok_legacy'),
+        equals('tok_legacy'),
+      );
+    });
+
     testWidgets('TaskCreateScreen hides media/YouTube UI, avoids redundant team RPC, and creates task cleanly', (tester) async {
       await tester.binding.setSurfaceSize(const Size(412, 915));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -335,7 +367,7 @@ void main() {
         taskNumber: 5,
         title: 'Share Update',
         deadline: DateTime.now().add(const Duration(hours: 12)),
-        platforms: const ['whatsapp'],
+        platforms: const [],
         assignmentStatus: 'pending',
         createdAt: DateTime.now(),
       );
@@ -364,6 +396,58 @@ void main() {
       expect(taskProv.lastUpdatedStatus, equals('completed'));
       expect(taskProv.lastUpdatedNotes, equals('Posted to group'));
       expect(taskProv.lastUpdatedRefUrl, equals('https://example.com/post'));
+    });
+
+    testWidgets('TaskSubmitScreen enforces mandatory Instagram lock and allows adding extra optional Facebook', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final taskProv = _FakeTaskProvider();
+      final task = TaskModel(
+        id: 'task-mandatory-1',
+        teamId: 'team-1',
+        taskNumber: 7,
+        title: 'Insta Mandatory Campaign',
+        deadline: DateTime.now().add(const Duration(hours: 12)),
+        platforms: const ['instagram'],
+        assignmentStatus: 'pending',
+        createdAt: DateTime.now(),
+      );
+
+      await tester.pumpWidget(
+        _wrapWithProviders(
+          child: TaskSubmitScreen(task: task),
+          task: taskProv,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Mandatory badge must be shown on Instagram, and + FACEBOOK extra chip available
+      expect(find.textContaining('கட்டாயம் (Required)'), findsOneWidget);
+      expect(find.text('+ FACEBOOK'), findsOneWidget);
+
+      // Tapping Completed without Instagram link must block completion
+      final completeBtn = find.text('முடிக்கப்பட்டது (Completed)');
+      await tester.ensureVisible(completeBtn);
+      await tester.tap(completeBtn);
+      await tester.pumpAndSettle();
+      expect(taskProv.lastUpdatedStatus, isNull);
+
+      // Add optional Facebook dynamically
+      final addFbChip = find.text('+ FACEBOOK');
+      await tester.ensureVisible(addFbChip);
+      await tester.tap(addFbChip);
+      await tester.pumpAndSettle();
+      expect(find.text('FACEBOOK'), findsOneWidget);
+      expect(find.text('கூடுதல் (Optional)'), findsOneWidget);
+
+      // Enter Instagram link (3rd TextFormField: 0=notes, 1=refUrl, 2=instagram)
+      await tester.enterText(find.byType(TextFormField).at(2), 'https://www.instagram.com/p/C12345/');
+      await tester.ensureVisible(completeBtn);
+      await tester.tap(completeBtn);
+      await tester.pumpAndSettle();
+
+      expect(taskProv.submittedPlatforms, contains('instagram'));
+      expect(taskProv.lastUpdatedStatus, equals('completed'));
     });
 
     testWidgets('LeaderDashboardScreen filters All, Pending, Overdue and Completed tasks accurately', (tester) async {

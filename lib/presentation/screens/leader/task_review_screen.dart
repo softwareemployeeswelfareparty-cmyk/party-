@@ -227,6 +227,7 @@ class _TaskReviewScreenState extends State<TaskReviewScreen> {
               final deepLink = TaskShareHelper.buildDeepLink(
                 widget.taskId,
                 shareToken: widget.shareToken,
+                title: widget.taskTitle,
               );
               final msg = '📢 *களப்பணி:* ${widget.taskTitle}\n🔗 $deepLink';
               TaskShareHelper.openWhatsAppShare(context, msg);
@@ -372,6 +373,7 @@ class _TaskReviewScreenState extends State<TaskReviewScreen> {
                                           final deepLink = TaskShareHelper.buildDeepLink(
                                             widget.taskId,
                                             shareToken: widget.shareToken,
+                                            title: widget.taskTitle,
                                           );
                                           final msg = '📢 *களப்பணி (${name}):* ${widget.taskTitle}\n🔗 $deepLink';
                                           TaskShareHelper.openWhatsAppShare(context, msg);

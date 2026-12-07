@@ -18,13 +18,19 @@ class TaskSubmitScreen extends StatefulWidget {
 }
 
 class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
+  static const List<String> _allSupportedPlatforms = ['instagram', 'facebook', 'x', 'whatsapp'];
   final Map<String, TextEditingController> _controllers = {};
   final Map<String, String?> _errorMessages = {};
+  final Set<String> _extraPlatforms = {};
+  final Set<String> _submittedPlatforms = {};
   final TextEditingController _progressNotesController = TextEditingController();
   final TextEditingController _referenceUrlController = TextEditingController();
   late String _assignmentStatus;
   bool _whatsappShared = false;
   bool _isSubmitting = false;
+
+  List<String> get _mandatoryPlatforms =>
+      widget.task.platforms.map((e) => e.toLowerCase()).where((e) => e.isNotEmpty).toSet().toList();
 
   @override
   void initState() {
@@ -33,13 +39,36 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
     _assignmentStatus = rawStatus == 'submitted' ? 'completed' : rawStatus;
     _progressNotesController.text = widget.task.progressNotes ?? '';
     _referenceUrlController.text = widget.task.referenceUrl ?? '';
-    for (final p in widget.task.platforms) {
-      if (p.toLowerCase() != 'whatsapp') {
+    for (final p in _mandatoryPlatforms) {
+      if (p != 'whatsapp') {
         _controllers[p] = TextEditingController();
       }
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<TaskProvider>(context, listen: false).fetchTaskAttachments(widget.task.id);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final taskProv = Provider.of<TaskProvider>(context, listen: false);
+      await Future.wait([
+        taskProv.fetchTaskAttachments(widget.task.id),
+        taskProv.fetchTaskSubmissions(widget.task.id),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        for (final sub in taskProv.currentSubmissions) {
+          final p = sub.platform.toLowerCase();
+          _submittedPlatforms.add(p);
+          if (!_mandatoryPlatforms.contains(p)) {
+            _extraPlatforms.add(p);
+          }
+          if (p == 'whatsapp') {
+            _whatsappShared = sub.isWhatsappShared || _whatsappShared;
+          } else {
+            _controllers.putIfAbsent(p, () => TextEditingController());
+            if ((sub.postLink ?? '').isNotEmpty && _controllers[p]!.text.isEmpty) {
+              _controllers[p]!.text = sub.postLink!;
+            }
+          }
+        }
+      });
     });
   }
 
@@ -73,12 +102,72 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
     await _openExternalUrl(signed);
   }
 
-  Future<void> _saveProgress() async {
+  Future<void> _saveProgress({bool markCompleted = false}) async {
     final taskProv = Provider.of<TaskProvider>(context, listen: false);
-    setState(() => _isSubmitting = true);
+    final targetStatus = markCompleted ? 'completed' : _assignmentStatus;
+
+    if (targetStatus == 'completed' && _mandatoryPlatforms.isNotEmpty) {
+      setState(() => _isSubmitting = true);
+      final missing = <String>[];
+      for (final p in _mandatoryPlatforms) {
+        if (_submittedPlatforms.contains(p)) continue;
+
+        if (p == 'whatsapp') {
+          if (_whatsappShared) {
+            final res = await taskProv.submitTaskPlatform(
+              taskId: widget.task.id,
+              platform: p,
+              isWhatsappShared: true,
+            );
+            if (res.isValid) {
+              _submittedPlatforms.add(p);
+              continue;
+            }
+          }
+          missing.add(p);
+        } else {
+          final link = _controllers[p]?.text.trim() ?? '';
+          if (link.isNotEmpty) {
+            final res = await taskProv.submitTaskPlatform(
+              taskId: widget.task.id,
+              platform: p,
+              postLink: link,
+              isWhatsappShared: false,
+            );
+            if (res.isValid) {
+              _submittedPlatforms.add(p);
+              _errorMessages[p] = null;
+              continue;
+            } else {
+              _errorMessages[p] = res.errorMessageTa ?? res.errorMessageEn;
+            }
+          }
+          missing.add(p);
+        }
+      }
+
+      if (missing.isNotEmpty) {
+        if (!mounted) return;
+        setState(() => _isSubmitting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'கட்டாய தளங்களின் லிங்கை முதலில் சமர்ப்பிக்கவும்: ${missing.map((e) => e.toUpperCase()).join(', ')}',
+            ),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+        return;
+      }
+    }
+
+    setState(() {
+      _assignmentStatus = targetStatus;
+      _isSubmitting = true;
+    });
     final ok = await taskProv.updateMemberTaskProgress(
       taskId: widget.task.id,
-      status: _assignmentStatus,
+      status: targetStatus,
       notes: _progressNotesController.text.trim(),
       referenceUrl: _referenceUrlController.text.trim(),
     );
@@ -95,34 +184,37 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
     );
   }
 
-  void _submitPlatform(String platform) async {
+  Future<void> _submitPlatform(String platform) async {
+    final p = platform.toLowerCase();
     final taskProv = Provider.of<TaskProvider>(context, listen: false);
     setState(() {
-      _errorMessages[platform] = null;
+      _errorMessages[p] = null;
       _isSubmitting = true;
     });
 
-    final link = _controllers[platform]?.text.trim();
+    final link = _controllers[p]?.text.trim();
     final res = await taskProv.submitTaskPlatform(
       taskId: widget.task.id,
-      platform: platform,
+      platform: p,
       postLink: link,
       isWhatsappShared: _whatsappShared,
     );
 
+    if (!mounted) return;
     setState(() {
       _isSubmitting = false;
     });
 
     if (res.isValid) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${platform.toUpperCase()} பதிவு வெற்றிகரமாக சமர்ப்பிக்கப்பட்டது!')),
-        );
-      }
+      setState(() {
+        _submittedPlatforms.add(p);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${p.toUpperCase()} பதிவு வெற்றிகரமாக சமர்ப்பிக்கப்பட்டது!')),
+      );
     } else {
       setState(() {
-        _errorMessages[platform] = res.errorMessageTa ?? res.errorMessageEn;
+        _errorMessages[p] = res.errorMessageTa ?? res.errorMessageEn;
       });
     }
   }
@@ -289,12 +381,7 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
                               backgroundColor: Colors.green.shade700,
                               padding: const EdgeInsets.symmetric(vertical: 12),
                             ),
-                            onPressed: _isSubmitting
-                                ? null
-                                : () {
-                                    setState(() => _assignmentStatus = 'completed');
-                                    _saveProgress();
-                                  },
+                            onPressed: _isSubmitting ? null : () => _saveProgress(markCompleted: true),
                             icon: const Icon(Icons.check_circle_outline_rounded, color: Colors.white),
                             label: const Text(
                               'முடிக்கப்பட்டது (Completed)',
@@ -331,20 +418,27 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
               ),
               const SizedBox(height: 20),
 
-              Text(
-                'சமூக ஊடக பதிவுகள் (விருப்பத்தேர்வு / Optional)',
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              const Text(
+                'சமூக ஊடக பதிவுகள் (Platforms)',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'பகிர்ந்த பதிவின் இணைப்பு இருந்தால் மட்டும் உள்ளிடலாம் (சுருக்கப்பட்ட bit.ly இணைப்புகள் அனுமதிக்கப்படாது).',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+              Text(
+                _mandatoryPlatforms.isNotEmpty
+                    ? '🔒 "கட்டாயம்" எனக் குறிக்கப்பட்ட தளங்களின் இணைப்பைச் சமர்ப்பித்தால் மட்டுமே பணி "Completed" ஆகும். கூடுதல் தளங்களையும் சேர்க்கலாம்.'
+                    : 'பகிர்ந்த பதிவின் இணைப்பு இருந்தால் உள்ளிடலாம் (சுருக்கப்பட்ட bit.ly இணைப்புகள் அனுமதிக்கப்படாது).',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
               ),
               const SizedBox(height: 16),
 
-              // Platforms Inputs
-              ...widget.task.platforms.map((platform) {
-                final isWhatsapp = (platform.toLowerCase() == 'whatsapp');
+              // Mandatory + Added Extra Platforms Inputs
+              ...[
+                ..._mandatoryPlatforms,
+                ..._extraPlatforms.where((e) => !_mandatoryPlatforms.contains(e)),
+              ].map((platform) {
+                final isWhatsapp = (platform == 'whatsapp');
+                final isMandatory = _mandatoryPlatforms.contains(platform);
+                final isSubmitted = _submittedPlatforms.contains(platform);
 
                 return PartyGlassCard(
                   margin: const EdgeInsets.only(bottom: 14),
@@ -355,9 +449,45 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
                         children: [
                           Icon(_getPlatformIcon(platform), color: _getPlatformColor(platform)),
                           const SizedBox(width: 8),
-                          Text(
-                            platform.toUpperCase(),
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          Expanded(
+                            child: Text(
+                              platform.toUpperCase(),
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: isSubmitted
+                                  ? Colors.green.shade50
+                                  : isMandatory
+                                      ? Colors.red.shade50
+                                      : Colors.blue.shade50,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isSubmitted
+                                    ? Colors.green.shade300
+                                    : isMandatory
+                                        ? Colors.red.shade300
+                                        : Colors.blue.shade200,
+                              ),
+                            ),
+                            child: Text(
+                              isSubmitted
+                                  ? 'சமர்ப்பிக்கப்பட்டது ✓'
+                                  : isMandatory
+                                      ? '🔒 கட்டாயம் (Required)'
+                                      : 'கூடுதல் (Optional)',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: isSubmitted
+                                    ? Colors.green.shade800
+                                    : isMandatory
+                                        ? Colors.red.shade800
+                                        : Colors.blue.shade800,
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -406,6 +536,44 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
                   ),
                 );
               }),
+              // Extra Optional Platforms Picker
+              Builder(
+                builder: (context) {
+                  final shown = {..._mandatoryPlatforms, ..._extraPlatforms};
+                  final remaining = _allSupportedPlatforms.where((p) => !shown.contains(p)).toList();
+                  if (remaining.isEmpty) return const SizedBox.shrink();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 4),
+                      const Text(
+                        'கூடுதல் தளம் சேர்க்க (Add Extra Platform - Optional)',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: remaining.map((p) {
+                          return ActionChip(
+                            avatar: Icon(_getPlatformIcon(p), size: 16, color: _getPlatformColor(p)),
+                            label: Text('+ ${p.toUpperCase()}'),
+                            onPressed: () {
+                              setState(() {
+                                _extraPlatforms.add(p);
+                                if (p != 'whatsapp') {
+                                  _controllers.putIfAbsent(p, () => TextEditingController());
+                                }
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                  );
+                },
+              ),
             ],
           ),
         ),

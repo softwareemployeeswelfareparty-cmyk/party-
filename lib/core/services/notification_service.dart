@@ -39,10 +39,15 @@ class NotificationService {
   }
 
   /// Parses opaque share token or task identifier from deep link
-  /// e.g. tvktracker://task/<share_token> or https://partytask.tn/task/<share_token>
+  /// e.g. https://partytask.tn/task/evening-campaign?t=<share_token>
+  /// or tvktracker://task/<share_token>
   static String? extractTaskIdFromDeepLink(String url) {
     try {
       final uri = Uri.parse(url.trim());
+      final queryToken = uri.queryParameters['t']?.trim();
+      if (queryToken != null && queryToken.isNotEmpty) {
+        return queryToken;
+      }
       if (uri.pathSegments.contains('task')) {
         final idx = uri.pathSegments.indexOf('task');
         if (idx + 1 < uri.pathSegments.length && uri.pathSegments[idx + 1].isNotEmpty) {

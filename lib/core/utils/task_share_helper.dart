@@ -3,10 +3,29 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class TaskShareHelper {
-  /// Builds an opaque secure deep link using shareToken (never predictable UUID alone if token exists)
-  static String buildDeepLink(String taskId, {String? shareToken}) {
+  /// Converts a task title into a clean URL-safe slug for share links
+  static String buildTaskSlug(String? title, {int? taskNumber}) {
+    final cleaned = (title ?? '')
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s-]'), ' ')
+        .trim()
+        .replaceAll(RegExp(r'[\s-]+'), '-');
+    if (cleaned.isNotEmpty) {
+      return cleaned.length > 40 ? cleaned.substring(0, 40).replaceAll(RegExp(r'-$'), '') : cleaned;
+    }
+    return taskNumber != null ? 'task-$taskNumber' : 'task';
+  }
+
+  /// Builds a clickable HTTPS deep link with task name slug + opaque shareToken
+  static String buildDeepLink(
+    String taskId, {
+    String? shareToken,
+    String? title,
+    int? taskNumber,
+  }) {
     final token = (shareToken != null && shareToken.trim().isNotEmpty) ? shareToken.trim() : taskId;
-    return 'tvktracker://task/$token';
+    final slug = buildTaskSlug(title, taskNumber: taskNumber);
+    return 'https://partytask.tn/task/$slug?t=${Uri.encodeQueryComponent(token)}';
   }
 
   static String buildWhatsAppMessage({
@@ -22,7 +41,12 @@ class TaskShareHelper {
     String priority = 'medium',
     List<String> assignedNames = const [],
   }) {
-    final link = buildDeepLink(taskId, shareToken: shareToken);
+    final link = buildDeepLink(
+      taskId,
+      shareToken: shareToken,
+      title: title,
+      taskNumber: taskNumber,
+    );
     final formattedDate =
         '${deadline.day.toString().padLeft(2, '0')}/${deadline.month.toString().padLeft(2, '0')}/${deadline.year} '
         '${deadline.hour.toString().padLeft(2, '0')}:${deadline.minute.toString().padLeft(2, '0')}';
@@ -36,7 +60,9 @@ class TaskShareHelper {
       buffer.writeln('🎯 *நிகழ்வு:* $eventName');
     }
     buffer.writeln('⏰ *காலக்கெடு:* $formattedDate');
-    buffer.writeln('📱 *தளங்கள்:* ${platforms.map((e) => e.toUpperCase()).join(', ')}');
+    buffer.writeln(
+      '📱 *கட்டாய தளங்கள் (Mandatory):* ${platforms.isEmpty ? 'விருப்பத்தேர்வு (Optional)' : platforms.map((e) => e.toUpperCase()).join(', ')}',
+    );
     if (externalLink != null && externalLink.trim().isNotEmpty) {
       buffer.writeln('🌐 *குறிப்பு இணைப்பு:* $externalLink');
     }

@@ -63,7 +63,7 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
           controller: controller,
           maxLines: 3,
           decoration: const InputDecoration(
-            hintText: 'WhatsApp-ல் வந்த tvktracker://task/... இணைப்பு அல்லது குறியீட்டை ஒட்டவும்',
+            hintText: 'WhatsApp-ல் வந்த பணி இணைப்பு (https://partytask.tn/...) அல்லது குறியீட்டை ஒட்டவும்',
             border: OutlineInputBorder(),
           ),
         ),
@@ -76,10 +76,9 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
             onPressed: () {
               final raw = controller.text.trim();
               if (raw.isEmpty) return;
-              final match = RegExp(r'tvktracker://task/([A-Za-z0-9_-]+)').firstMatch(raw);
-              final token = match?.group(1) ??
-                  NotificationService.extractTaskIdFromDeepLink(raw) ??
-                  raw;
+              final urlMatch = RegExp(r'https?://[^\s]+|tvktracker://[^\s]+').firstMatch(raw);
+              final candidate = urlMatch?.group(0) ?? raw;
+              final token = NotificationService.extractTaskIdFromDeepLink(candidate) ?? candidate;
               Navigator.of(ctx).pop();
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => DeepLinkTaskResolverScreen(token: token)),

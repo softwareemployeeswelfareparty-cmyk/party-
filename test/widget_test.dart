@@ -149,10 +149,15 @@ void main() {
 
     test('TaskShareHelper uses opaque shareToken when provided and NotificationService parses it', () {
       final link = TaskShareHelper.buildDeepLink('uuid-1', shareToken: 'sec_tok_abc123');
-      expect(link, equals('tvktracker://task/sec_tok_abc123'));
+      expect(link, equals('https://partytask.tn/task/task?t=sec_tok_abc123'));
 
       final extractedCustom = NotificationService.extractTaskIdFromDeepLink(link);
       expect(extractedCustom, equals('sec_tok_abc123'));
+
+      final extractedLegacy = NotificationService.extractTaskIdFromDeepLink(
+        'tvktracker://task/sec_tok_legacy',
+      );
+      expect(extractedLegacy, equals('sec_tok_legacy'));
 
       final extractedHttps = NotificationService.extractTaskIdFromDeepLink(
         'https://partytask.tn/task/sec_tok_xyz789',

@@ -262,31 +262,36 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Progress Status & Notes Update Card (Phase 4 & 6)
+              // Progress Status & Notes Update Card (Phase 4 & 6 - One-Tap Status Update)
               PartyGlassCard(
                 margin: EdgeInsets.zero,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'பணி முன்னேற்றம் (Task Progress Status)',
+                      'பணி நிலை (Task Status Update)',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
+                    Text(
+                      'தலைவர் WhatsApp-ல் அனுப்பிய வீடியோ/பணியை முடித்தவுடன் இங்கே "Completed" என அப்டேட் செய்யவும்.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                    ),
+                    const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
+                      runSpacing: 6,
                       children: [
                         for (final entry in const {
                           'pending': 'Pending',
                           'in_progress': 'In Progress',
                           'submitted': 'Submitted',
+                          'completed': 'Completed',
                         }.entries)
                           ChoiceChip(
                             label: Text(entry.value),
                             selected: _assignmentStatus == entry.key,
-                            onSelected: _assignmentStatus == 'completed'
-                                ? null
-                                : (_) => setState(() => _assignmentStatus = entry.key),
+                            onSelected: (_) => setState(() => _assignmentStatus = entry.key),
                           ),
                       ],
                     ),
@@ -295,11 +300,32 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
                       controller: _progressNotesController,
                       maxLines: 2,
                       decoration: InputDecoration(
-                        hintText: 'பணி குறிப்பு / முன்னேற்றத் தகவல் (Progress Notes)',
+                        hintText: 'பணி குறிப்பு (விருப்பத்தேர்வு / Optional Notes)',
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green.shade700,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: _isSubmitting
+                            ? null
+                            : () {
+                                setState(() => _assignmentStatus = 'completed');
+                                _saveProgress();
+                              },
+                        icon: const Icon(Icons.check_circle_outline_rounded, color: Colors.white),
+                        label: const Text(
+                          'முடிக்கப்பட்டது (Mark as Completed)',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -309,18 +335,18 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
                             OutlinedButton.icon(
                               onPressed: _isUploadingMedia ? null : () => _uploadProofMedia('image'),
                               icon: const Icon(Icons.add_a_photo_outlined, size: 16),
-                              label: const Text('படம்'),
+                              label: const Text('படம் (Opt)'),
                             ),
                             OutlinedButton.icon(
                               onPressed: _isUploadingMedia ? null : () => _uploadProofMedia('video'),
                               icon: const Icon(Icons.video_call_outlined, size: 16),
-                              label: const Text('வீடியோ'),
+                              label: const Text('வீடியோ (Opt)'),
                             ),
                           ],
                         ),
-                        ElevatedButton(
+                        OutlinedButton(
                           onPressed: _isSubmitting ? null : _saveProgress,
-                          child: const Text('புதுப்பி'),
+                          child: const Text('நிலை சேமி'),
                         ),
                       ],
                     ),
@@ -347,12 +373,12 @@ class _TaskSubmitScreenState extends State<TaskSubmitScreen> {
               const SizedBox(height: 20),
 
               Text(
-                'சமூக ஊடக பதிவுகள் சமர்ப்பிப்பு',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                'சமூக ஊடக பதிவுகள் (விருப்பத்தேர்வு / Optional)',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 4),
               const Text(
-                'சுருக்கப்பட்ட இணைப்புகள் (bit.ly போன்றவை) அனுமதிக்கப்படாது. நேரடி பதிவு இணைப்பை மட்டுமே உள்ளிடவும்.',
+                'பகிர்ந்த பதிவின் இணைப்பு இருந்தால் மட்டும் உள்ளிடலாம் (சுருக்கப்பட்ட bit.ly இணைப்புகள் அனுமதிக்கப்படாது).',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
               const SizedBox(height: 16),

@@ -46,17 +46,25 @@ class TaskProvider extends ChangeNotifier {
             .from('tasks')
             .select('''
               *,
-              assigned_count:task_assignments(count),
-              done_count:task_submissions(count)
+              task_assignments(status, is_completed)
             ''')
             .eq('team_id', teamId)
             .isFilter('deleted_at', null)
             .eq('is_template', false)
             .order('created_at', ascending: false);
 
-        _tasks = (res as List)
-            .map((json) => TaskModel.fromJson(Map<String, dynamic>.from(json as Map)))
-            .toList();
+        _tasks = (res as List).map((raw) {
+          final map = Map<String, dynamic>.from(raw as Map);
+          final assignments = map['task_assignments'] is List
+              ? (map['task_assignments'] as List).whereType<Map>().toList()
+              : <Map>[];
+          map['assigned_count'] = assignments.length;
+          map['done_count'] = assignments.where((a) {
+            final st = a['status']?.toString();
+            return a['is_completed'] == true || st == 'completed' || st == 'submitted';
+          }).length;
+          return TaskModel.fromJson(map);
+        }).toList();
       } else {
         // Phase 4: Try grouped member tasks RPC (supports Pending/InProgress/Submitted/Completed + Attachments + Leader info)
         bool loadedGrouped = false;

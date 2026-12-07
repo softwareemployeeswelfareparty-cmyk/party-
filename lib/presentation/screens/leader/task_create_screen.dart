@@ -387,8 +387,8 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Media Attachments (Phase 3 & 7)
-                const Text('படம் / வீடியோ இணைப்பு (Attachments)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                // Media Attachments (Phase 3 & 7 - Optional; Leader can also send videos manually on WhatsApp)
+                const Text('படம் / வீடியோ இணைப்பு (விருப்பத்தேர்வு — WhatsApp-லும் அனுப்பலாம்)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                 const SizedBox(height: 8),
                 Row(
                   children: [

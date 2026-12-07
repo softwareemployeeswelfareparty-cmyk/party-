@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/services/notification_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/gamification_provider.dart';
 import '../../providers/task_provider.dart';
@@ -11,6 +12,7 @@ import '../../widgets/disclaimer_banner.dart';
 import '../../widgets/particle_celebration.dart';
 import '../../widgets/party_glass_card.dart';
 import '../common/announcements_screen.dart';
+import '../common/deep_link_task_resolver_screen.dart';
 import '../common/events_screen.dart';
 import '../common/notifications_screen.dart';
 import '../common/settings_screen.dart';
@@ -51,6 +53,45 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
     }
   }
 
+  void _openTaskByLinkDialog() {
+    final controller = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('பணி இணைப்பைத் திற (Open Task Link)'),
+        content: TextField(
+          controller: controller,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            hintText: 'WhatsApp-ல் வந்த tvktracker://task/... இணைப்பு அல்லது குறியீட்டை ஒட்டவும்',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('ரத்து'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final raw = controller.text.trim();
+              if (raw.isEmpty) return;
+              final match = RegExp(r'tvktracker://task/([A-Za-z0-9_-]+)').firstMatch(raw);
+              final token = match?.group(1) ??
+                  NotificationService.extractTaskIdFromDeepLink(raw) ??
+                  raw;
+              Navigator.of(ctx).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => DeepLinkTaskResolverScreen(token: token)),
+              );
+            },
+            child: const Text('திற (Open)'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context);
@@ -78,6 +119,11 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.link_rounded),
+            tooltip: 'பணி லிங்க் திற (Open Task Link)',
+            onPressed: _openTaskByLinkDialog,
+          ),
           Stack(
             children: [
               IconButton(

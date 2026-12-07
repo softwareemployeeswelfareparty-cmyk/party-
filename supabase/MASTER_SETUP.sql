@@ -3711,3 +3711,190 @@ GRANT EXECUTE ON FUNCTION public.resolve_task_by_share_token(TEXT) TO authentica
 GRANT EXECUTE ON FUNCTION public.get_member_tasks_grouped() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.update_member_task_progress(UUID, TEXT, TEXT, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_leader_task_progress(UUID) TO authenticated;
+-- Fix ensure_leader_team to ignore archived teams
+CREATE OR REPLACE FUNCTION public.ensure_leader_team()
+RETURNS public.teams
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_profile RECORD;
+    v_team public.teams;
+    v_code TEXT;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Not authenticated';
+    END IF;
+
+    SELECT * INTO v_team
+    FROM public.teams
+    WHERE leader_id = v_user_id AND deleted_at IS NULL AND COALESCE(is_archived, FALSE) = FALSE
+    ORDER BY created_at ASC
+    LIMIT 1;
+
+    IF v_team.id IS NOT NULL THEN
+        RETURN v_team;
+    END IF;
+
+    SELECT * INTO v_team
+    FROM public.teams
+    WHERE public.is_deputy_active(id, v_user_id) AND deleted_at IS NULL AND COALESCE(is_archived, FALSE) = FALSE
+    LIMIT 1;
+
+    IF v_team.id IS NOT NULL THEN
+        RETURN v_team;
+    END IF;
+
+    SELECT * INTO v_profile FROM public.profiles WHERE id = v_user_id AND deleted_at IS NULL;
+    IF v_profile.id IS NULL THEN
+        RAISE EXCEPTION 'Profile not found';
+    END IF;
+
+    IF v_profile.role <> 'leader' THEN
+        RAISE EXCEPTION 'Only leaders can create a team';
+    END IF;
+
+    LOOP
+        v_code := UPPER(SUBSTRING(MD5(RANDOM()::TEXT || CLOCK_TIMESTAMP()::TEXT) FROM 1 FOR 6));
+        EXIT WHEN NOT EXISTS (SELECT 1 FROM public.teams WHERE team_code = v_code);
+    END LOOP;
+
+    INSERT INTO public.teams (party_id, leader_id, team_name, team_code)
+    VALUES (
+        v_profile.party_id,
+        v_user_id,
+        COALESCE(NULLIF(TRIM(v_profile.full_name), ''), v_profile.handle) || ' Team',
+        v_code
+    )
+    RETURNING * INTO v_team;
+
+    RETURN v_team;
+END;
+$$;
+
+-- Tighten & fix tasks INSERT RLS so direct inserts also succeed for active team leaders/deputies
+DROP POLICY IF EXISTS "Leader or Deputy can insert tasks" ON public.tasks;
+CREATE POLICY "Leader or Deputy can insert tasks"
+ON public.tasks FOR INSERT TO authenticated
+WITH CHECK (
+    public.can_manage_team_tasks(team_id, auth.uid())
+    OR EXISTS (
+        SELECT 1 FROM public.teams t
+        WHERE t.id = team_id
+          AND t.leader_id = auth.uid()
+          AND t.deleted_at IS NULL
+          AND COALESCE(t.is_archived, FALSE) = FALSE
+    )
+);
+
+-- Atomic SECURITY DEFINER RPC for Leader/Deputy task creation + assignments + notifications
+CREATE OR REPLACE FUNCTION public.create_leader_task(
+    p_team_id UUID,
+    p_title TEXT,
+    p_event_name TEXT DEFAULT NULL,
+    p_deadline TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '1 day'),
+    p_platforms TEXT[] DEFAULT ARRAY['whatsapp'],
+    p_notes TEXT DEFAULT NULL,
+    p_priority TEXT DEFAULT 'medium',
+    p_external_link TEXT DEFAULT NULL,
+    p_assigned_member_ids UUID[] DEFAULT ARRAY[]::UUID[],
+    p_save_as_template BOOLEAN DEFAULT FALSE,
+    p_template_name TEXT DEFAULT NULL,
+    p_reminders_config JSONB DEFAULT '[24, 2]'::jsonb
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_team_id UUID := p_team_id;
+    v_team public.teams;
+    v_task public.tasks;
+    v_mem_id UUID;
+    v_share_tok TEXT;
+BEGIN
+    IF v_user_id IS NULL OR NOT public.is_active_account(v_user_id) THEN
+        RAISE EXCEPTION 'Active authenticated account required';
+    END IF;
+
+    -- Verify p_team_id or auto-resolve active team led/deputized by current user
+    IF v_team_id IS NULL OR NOT public.can_manage_team_tasks(v_team_id, v_user_id) THEN
+        SELECT * INTO v_team FROM public.ensure_leader_team();
+        v_team_id := v_team.id;
+    END IF;
+
+    IF v_team_id IS NULL THEN
+        RAISE EXCEPTION 'No active team found for this leader';
+    END IF;
+
+    INSERT INTO public.tasks (
+        team_id, creator_id, title, event_name, deadline, platforms,
+        notes, priority, external_link, is_template, reminders_config
+    )
+    VALUES (
+        v_team_id,
+        v_user_id,
+        TRIM(p_title),
+        NULLIF(TRIM(COALESCE(p_event_name, '')), ''),
+        p_deadline,
+        COALESCE(p_platforms, ARRAY['whatsapp']),
+        NULLIF(TRIM(COALESCE(p_notes, '')), ''),
+        COALESCE(NULLIF(TRIM(COALESCE(p_priority, '')), ''), 'medium'),
+        NULLIF(TRIM(COALESCE(p_external_link, '')), ''),
+        FALSE,
+        COALESCE(p_reminders_config, '[24, 2]'::jsonb)
+    )
+    RETURNING * INTO v_task;
+
+    v_share_tok := COALESCE(v_task.share_token, v_task.id::text);
+
+    IF p_assigned_member_ids IS NOT NULL AND array_length(p_assigned_member_ids, 1) > 0 THEN
+        FOREACH v_mem_id IN ARRAY p_assigned_member_ids
+        LOOP
+            INSERT INTO public.task_assignments (task_id, member_id, status)
+            VALUES (v_task.id, v_mem_id, 'pending')
+            ON CONFLICT DO NOTHING;
+
+            INSERT INTO public.notifications (user_id, team_id, type, title, body, deep_link)
+            VALUES (
+                v_mem_id,
+                v_team_id,
+                'task_assigned',
+                'புதிய பணி #' || v_task.task_number || ': ' || v_task.title,
+                'காலக்கெடு: ' || TO_CHAR(v_task.deadline AT TIME ZONE 'Asia/Kolkata', 'DD/MM HH24:MI'),
+                'tvktracker://task/' || v_share_tok
+            );
+        END LOOP;
+    END IF;
+
+    IF p_save_as_template THEN
+        INSERT INTO public.tasks (
+            team_id, creator_id, title, event_name, deadline, platforms,
+            notes, priority, external_link, is_template, template_name, reminders_config
+        )
+        VALUES (
+            v_team_id,
+            v_user_id,
+            TRIM(p_title),
+            NULLIF(TRIM(COALESCE(p_event_name, '')), ''),
+            p_deadline,
+            COALESCE(p_platforms, ARRAY['whatsapp']),
+            NULLIF(TRIM(COALESCE(p_notes, '')), ''),
+            COALESCE(NULLIF(TRIM(COALESCE(p_priority, '')), ''), 'medium'),
+            NULLIF(TRIM(COALESCE(p_external_link, '')), ''),
+            TRUE,
+            COALESCE(NULLIF(TRIM(COALESCE(p_template_name, '')), ''), TRIM(p_title)),
+            COALESCE(p_reminders_config, '[24, 2]'::jsonb)
+        );
+    END IF;
+
+    RETURN to_jsonb(v_task);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.create_leader_task(UUID, TEXT, TEXT, TIMESTAMPTZ, TEXT[], TEXT, TEXT, TEXT, UUID[], BOOLEAN, TEXT, JSONB) TO authenticated;
+

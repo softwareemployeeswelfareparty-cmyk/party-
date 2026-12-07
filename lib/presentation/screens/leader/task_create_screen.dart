@@ -114,7 +114,7 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     final teamProv = Provider.of<TeamProvider>(context, listen: false);
     final taskProv = Provider.of<TaskProvider>(context, listen: false);
-    final teamId = teamProv.team?.id ?? await teamProv.ensureAndLoadLeaderTeam() ?? auth.userProfile?.id ?? '';
+    final teamId = await teamProv.ensureAndLoadLeaderTeam() ?? teamProv.team?.id ?? '';
 
     final createdTask = await taskProv.createTask(
       teamId: teamId,

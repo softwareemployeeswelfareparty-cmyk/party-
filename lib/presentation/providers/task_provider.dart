@@ -127,6 +127,37 @@ class TaskProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // Primary: Atomic SECURITY DEFINER RPC (handles team verification, assignments & notifications cleanly)
+      try {
+        final rpcRes = await _supabase.client.rpc('create_leader_task', params: {
+          'p_team_id': teamId.isNotEmpty ? teamId : null,
+          'p_title': title.trim(),
+          'p_event_name': eventName?.trim(),
+          'p_deadline': deadline.toIso8601String(),
+          'p_platforms': platforms,
+          'p_notes': notes?.trim(),
+          'p_priority': priority,
+          'p_external_link': externalLink?.trim().isNotEmpty == true ? externalLink!.trim() : null,
+          'p_assigned_member_ids': assignedMemberIds,
+          'p_save_as_template': saveAsTemplate,
+          'p_template_name': templateName,
+          'p_reminders_config': remindersConfig,
+        });
+
+        if (rpcRes is Map) {
+          final createdTask = TaskModel.fromJson(Map<String, dynamic>.from(rpcRes));
+          _isLoading = false;
+          notifyListeners();
+          return createdTask;
+        }
+      } catch (rpcErr) {
+        // Only fall back to direct table insert if the RPC function isn't deployed yet
+        final msg = rpcErr.toString().toLowerCase();
+        if (!msg.contains('create_leader_task') && !msg.contains('404') && !msg.contains('pgrst202')) {
+          rethrow;
+        }
+      }
+
       final taskRes = await _supabase.client.from('tasks').insert({
         'team_id': teamId,
         'creator_id': user.id,

@@ -11,6 +11,7 @@ class TaskShareHelper {
 
   static String buildWhatsAppMessage({
     required String taskId,
+    int? taskNumber,
     String? shareToken,
     required String title,
     String? eventName,
@@ -27,7 +28,7 @@ class TaskShareHelper {
         '${deadline.hour.toString().padLeft(2, '0')}:${deadline.minute.toString().padLeft(2, '0')}';
 
     final buffer = StringBuffer();
-    buffer.writeln('📢 *புதிய களப்பணி அறிவிப்பு / New Task*');
+    buffer.writeln('📢 *${taskNumber != null ? 'Task #$taskNumber • ' : ''}களப்பணி / New Task*');
     buffer.writeln('');
     buffer.writeln('📌 *பணி:* $title');
     buffer.writeln('⚡ *முன்னுரிமை:* ${priority.toUpperCase()}');

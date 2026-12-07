@@ -28,7 +28,7 @@ class MemberHomeScreen extends StatefulWidget {
 }
 
 class _MemberHomeScreenState extends State<MemberHomeScreen> {
-  String _selectedTaskFilter = 'all';
+  String _selectedTaskFilter = 'active'; // Default: unfinished tasks first (Not Started + In Progress)
 
   @override
   void initState() {
@@ -106,9 +106,17 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
     final pendingTasksCount = allTasks
         .where((t) => t.assignmentStatus == 'pending' || t.assignmentStatus == 'in_progress')
         .length;
-    final filteredTasks = _selectedTaskFilter == 'all'
+    final filteredTasks = _selectedTaskFilter == 'active'
         ? allTasks
-        : allTasks.where((t) => t.assignmentStatus == _selectedTaskFilter).toList();
+            .where((t) => t.assignmentStatus == 'pending' || t.assignmentStatus == 'in_progress')
+            .toList()
+        : _selectedTaskFilter == 'all'
+            ? allTasks
+            : _selectedTaskFilter == 'completed'
+                ? allTasks
+                    .where((t) => t.assignmentStatus == 'completed' || t.assignmentStatus == 'submitted')
+                    .toList()
+                : allTasks.where((t) => t.assignmentStatus == _selectedTaskFilter).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -488,17 +496,17 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                         child: Row(
                           children: [
                             for (final entry in const {
-                              'all': 'My Assigned',
-                              'pending': 'Pending',
+                              'active': 'Unfinished',
+                              'pending': 'Not Started',
                               'in_progress': 'In Progress',
-                              'submitted': 'Submitted',
                               'completed': 'Completed',
+                              'all': 'All',
                             }.entries)
                               Padding(
                                 padding: const EdgeInsets.only(right: 8),
                                 child: ChoiceChip(
                                   label: Text(
-                                    '${entry.value} (${entry.key == 'all' ? allTasks.length : allTasks.where((t) => t.assignmentStatus == entry.key).length})',
+                                    '${entry.value} (${entry.key == 'active' ? pendingTasksCount : entry.key == 'all' ? allTasks.length : entry.key == 'completed' ? allTasks.where((t) => t.assignmentStatus == 'completed' || t.assignmentStatus == 'submitted').length : allTasks.where((t) => t.assignmentStatus == entry.key).length})',
                                   ),
                                   selected: _selectedTaskFilter == entry.key,
                                   onSelected: (_) => setState(() => _selectedTaskFilter = entry.key),
@@ -595,6 +603,11 @@ class _MemberHomeScreenState extends State<MemberHomeScreen> {
                                   Text(
                                     task.title,
                                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    'உருவாக்கம்: ${task.createdAt.toLocal().day}/${task.createdAt.toLocal().month} ${task.createdAt.toLocal().hour.toString().padLeft(2, '0')}:${task.createdAt.toLocal().minute.toString().padLeft(2, '0')}',
+                                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                                   ),
                                   if (task.leaderName != null) ...[
                                     const SizedBox(height: 3),

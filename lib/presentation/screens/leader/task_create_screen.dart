@@ -142,6 +142,7 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
 
       final shareMsg = TaskShareHelper.buildWhatsAppMessage(
         taskId: createdTask.id,
+        taskNumber: createdTask.taskNumber,
         shareToken: createdTask.shareToken,
         title: _titleController.text.trim(),
         eventName: _eventController.text.trim(),
@@ -157,11 +158,16 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
         context: context,
         barrierDismissible: false,
         builder: (ctx) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.check_circle, color: Colors.green),
-              SizedBox(width: 8),
-              Expanded(child: Text('பணி உருவாக்கப்பட்டது!', style: TextStyle(fontSize: 17))),
+              const Icon(Icons.check_circle, color: Colors.green),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'பணி #${createdTask.taskNumber} உருவாக்கப்பட்டது!',
+                  style: const TextStyle(fontSize: 17),
+                ),
+              ),
             ],
           ),
           content: Column(
@@ -169,37 +175,36 @@ class _TaskCreateScreenState extends State<TaskCreateScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${selectedNames.length} உறுப்பினர்களுக்கு பணி ஒதுக்கப்பட்டது.',
+                '${selectedNames.length} உறுப்பினர்களின் ஆப்பில் பணி தானாகவே அனுப்பப்பட்டது.',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'இப்போது இந்தப் பணியையும் இணைப்பையும் WhatsApp-ல் பகிரலாம். உறுப்பினர்கள் பதிவிட்ட பின் செயலியில் தங்கள் லிங்கை அப்டேட் செய்வார்கள்.',
-                style: TextStyle(fontSize: 13, color: Colors.black87),
+              Text(
+                'உறுப்பினர்கள் ஆப்பைத் திறந்தாலே "பணி #${createdTask.taskNumber}" அடையாளத்துடன் பார்த்து நிலை (Completed) அப்டேட் செய்வார்கள். தேவைப்பட்டால் மட்டும் WhatsApp-ல் Caption/Link பகிரவும் (Optional).',
+                style: const TextStyle(fontSize: 13, color: Colors.black87),
               ),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () => TaskShareHelper.copyMessage(ctx, shareMsg),
-              child: const Text('நகலெடு (Copy)'),
+              child: const Text('Copy Tag'),
             ),
-            TextButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                Navigator.of(context).pop();
-              },
-              child: const Text('மூடு'),
-            ),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700),
+            TextButton.icon(
               onPressed: () async {
                 await TaskShareHelper.openWhatsAppShare(ctx, shareMsg);
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 if (mounted) Navigator.of(context).pop();
               },
-              icon: const Icon(Icons.share, color: Colors.white, size: 18),
-              label: const Text('WhatsApp பகிர்', style: TextStyle(color: Colors.white)),
+              icon: const Icon(Icons.share, color: Colors.green, size: 18),
+              label: const Text('WhatsApp (Opt)', style: TextStyle(color: Colors.green)),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).pop();
+              },
+              child: const Text('முடிந்தது (Done)'),
             ),
           ],
         ),

@@ -529,6 +529,7 @@ class _LeaderDashboardScreenState extends State<LeaderDashboardScreen> {
                                         onPressed: () {
                                           final msg = TaskShareHelper.buildWhatsAppMessage(
                                             taskId: task.id,
+                                            taskNumber: task.taskNumber,
                                             shareToken: task.shareToken,
                                             title: task.title,
                                             eventName: task.eventName,
